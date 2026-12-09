@@ -94,9 +94,9 @@ sudo systemctl restart docker
 ### Start the stack
 
 ```bash
-cp .env.example .env          # optional; edit SERVICE_API_KEY, HF token, etc.
-docker compose up -d --build
-docker compose logs -f vllm api admin
+cp deploy/.env.example .env   # optional; edit SERVICE_API_KEY, HF token, etc.
+docker compose -f deploy/compose.yaml up -d --build
+docker compose -f deploy/compose.yaml logs -f vllm api admin
 ```
 
 The first start downloads the model and can take several minutes. The vLLM
@@ -166,7 +166,7 @@ model. Restart reuses the current arguments.
 
 ### Using the dashboard
 
-Open <http://localhost:8101> after `docker compose up`. The dashboard shows:
+Open <http://localhost:8101> after `docker compose -f deploy/compose.yaml up`. The dashboard shows:
 
 - the active model, supervisor phase, PID and uptime;
 - vLLM engine statistics parsed from its Prometheus `/metrics` endpoint
@@ -261,11 +261,11 @@ vllm serve mistralai/Voxtral-Mini-4B-Realtime-2602 \
 
 # Terminal 2: the gateway
 uv venv .venv
-uv pip install --python .venv/bin/python -r requirements.txt
+uv pip install --python .venv/bin/python -r deploy/requirements.txt
 .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8100
 ```
 
-Voxtral needs the audio extras that are baked into `Dockerfile.vllm`
+Voxtral needs the audio extras that are baked into `deploy/Dockerfile.vllm`
 (`mistral-common[audio]`, `librosa`, `soxr`, recent `transformers`). If you use
 a plain vLLM image, install those packages into the vLLM environment.
 
@@ -282,7 +282,7 @@ Voxtral uses the standard flags, Qwen3-TTS adds `--omni
 The gateway also needs `ffmpeg` on `PATH` for non-PCM uploads. Without it, raw
 PCM (`audio/pcm` or a `.pcm`/`.raw`/`.s16le` extension) still works.
 
-`docker compose up -d --build` is the recommended path because it builds both
+`docker compose -f deploy/compose.yaml up -d --build` is the recommended path because it builds both
 correct environments for you.
 
 ## Configuration
@@ -341,11 +341,11 @@ are passed into the `api` container explicitly.
 
 ### Compose / vLLM overrides
 
-These are read by `compose.yaml`; they are not gateway settings.
+These are read by `deploy/compose.yaml`; they are not gateway settings.
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `VLLM_BASE_IMAGE` | `vllm/vllm-omni:v0.34.0` | Unified base image for `Dockerfile.vllm` (Voxtral + Qwen3-TTS) |
+| `VLLM_BASE_IMAGE` | `vllm/vllm-omni:v0.34.0` | Unified base image for `deploy/Dockerfile.vllm` (Voxtral + Qwen3-TTS) |
 | `VLLM_MAX_MODEL_LEN` | `8192` | vLLM context length (audio + output tokens) |
 | `VLLM_KV_CACHE_MEMORY_BYTES` | `5368709120` | STT KV-cache size in bytes (5 GiB) |
 | `VLLM_GPU_MEMORY_UTILIZATION` | `0.60` | Fraction of GPU memory the STT engine may reserve |
@@ -820,7 +820,7 @@ default `MAX_AUDIO_SECONDS=240` is deliberately below the Compose model limit
 so requests fail with a clear gateway error before vLLM overflows its context.
 
 If you raise the audio limit, raise `VLLM_MAX_MODEL_LEN` and the KV-cache budget
-in `compose.yaml` too.
+in `deploy/compose.yaml` too.
 
 ### Sessions and throughput
 
@@ -847,7 +847,7 @@ reduce realtime capacity. Busy requests receive `503` after
 
 ### `/ready` returns 503 and `/v1/stream` reports "Could not connect to vLLM"
 
-- Check the vLLM container: `docker compose logs vllm`.
+- Check the vLLM container: `docker compose -f deploy/compose.yaml logs vllm`.
 - Check `VLLM_BASE_URL`. Inside Compose it must be `http://vllm:8000`; from the
   host it is `http://127.0.0.1:8000`.
 - Confirm vLLM itself is healthy: `curl http://localhost:8000/health`.
@@ -860,7 +860,7 @@ reduce realtime capacity. Busy requests receive `503` after
   `SUPERVISOR_URL` is `http://vllm:8001`.
 - If `SUPERVISOR_API_KEY` is set for the supervisor it must match the admin
   container's value, or status/log calls return `401`.
-- Confirm the supervisor itself: `docker compose exec vllm python3 -c
+- Confirm the supervisor itself: `docker compose -f deploy/compose.yaml exec vllm python3 -c
   "import urllib.request; print(urllib.request.urlopen('http://localhost:8001/health').read())"`.
 
 ### A load from the dashboard fails or times out
@@ -868,7 +868,7 @@ reduce realtime capacity. Busy requests receive `503` after
 - A load stops the old engine and then cold-starts the new one, which can take
   several minutes. Increase `ADMIN_CONTROL_TIMEOUT`/`VLLM_START_TIMEOUT` for slow
   disks or large models.
-- Check the live vLLM log panel (or `docker compose logs vllm`). Invalid model
+- Check the live vLLM log panel (or `docker compose -f deploy/compose.yaml logs vllm`). Invalid model
   ids, gated models without `HF_TOKEN`, and out-of-memory errors all appear there.
 - `ADMIN_ALLOWED_MODELS` rejects any model not in the list when it is set.
 - After a successful load the gateway follows the new model automatically; if you
@@ -950,11 +950,16 @@ supervisor/          stdlib-only process supervisor (inside the vLLM container)
 tests/               fake-vLLM, fake-supervisor integration tests
 examples/python/     microphone and file clients
 examples/browser/    standalone browser demos (STT, TTS, voice agent)
-Dockerfile           API image (includes ffmpeg)
-Dockerfile.vllm      unified vLLM-Omni image + supervisor (Voxtral + Qwen3-TTS)
-Dockerfile.admin     lightweight admin controller image
-Dockerfile.agent     Pipecat voice-agent image
-compose.yaml         vLLM + vLLM-TTS + API + admin stack
+deploy/              serving setup (run `docker compose -f deploy/compose.yaml up`)
+  compose.yaml       vLLM + vLLM-TTS + API + admin stack
+  Dockerfile         API image (includes ffmpeg)
+  Dockerfile.vllm    unified vLLM-Omni image + supervisor (Voxtral + Qwen3-TTS)
+  Dockerfile.admin   lightweight admin controller image
+  Dockerfile.agent   Pipecat voice-agent image
+  requirements*.txt  per-service Python dependencies
+  .env.example       copy to `.env` at the repo root to configure the stack
+spikes/              time-boxed experiments (question, harness, results); never
+                     imported by serving code — see spikes/README.md
 ```
 
 The `speech_transcription` entry in this directory is a symlink to the original

@@ -6,7 +6,7 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /srv
 
-COPY requirements-admin.txt .
+COPY deploy/requirements-admin.txt .
 RUN python -m pip install --no-cache-dir -r requirements-admin.txt
 
 COPY admin ./admin

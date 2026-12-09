@@ -11,7 +11,7 @@ RUN apt-get update \
 
 WORKDIR /srv
 
-COPY requirements-agent.txt .
+COPY deploy/requirements-agent.txt .
 RUN python -m pip install --no-cache-dir -r requirements-agent.txt
 
 COPY agent ./agent

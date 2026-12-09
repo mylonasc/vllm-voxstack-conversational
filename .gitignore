@@ -12,5 +12,5 @@ build/
 .coverage
 htmlcov/
 examples/browser/.parcel-cache/
-# STT benchmark audio + manifests (large, reproducible via fetch_dataset.py).
-benchmarks/stt/data/
+# Spike eval-set audio and other large generated data (reproducible via each spike's scripts).
+spikes/*/data/

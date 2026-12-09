@@ -1,8 +1,8 @@
 services:
   vllm:
     build:
-      context: .
-      dockerfile: Dockerfile.vllm
+      context: ..
+      dockerfile: deploy/Dockerfile.vllm
       args:
         VLLM_BASE_IMAGE: ${VLLM_BASE_IMAGE:-vllm/vllm-omni:v0.34.0}
     image: voxstack-vllm:local
@@ -75,8 +75,8 @@ services:
   # memory budgets below what is free (see TTS_* variables).
   vllm-tts:
     build:
-      context: .
-      dockerfile: Dockerfile.vllm
+      context: ..
+      dockerfile: deploy/Dockerfile.vllm
       args:
         VLLM_BASE_IMAGE: ${VLLM_BASE_IMAGE:-vllm/vllm-omni:v0.34.0}
     image: voxstack-vllm:local
@@ -138,8 +138,8 @@ services:
 
   api:
     build:
-      context: .
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: deploy/Dockerfile
     image: voxstack-api:local
     environment:
       APP_NAME: ${APP_NAME:-voxstack-api}
@@ -199,8 +199,8 @@ services:
 
   admin:
     build:
-      context: .
-      dockerfile: Dockerfile.admin
+      context: ..
+      dockerfile: deploy/Dockerfile.admin
     image: voxstack-admin:local
     environment:
       APP_NAME: ${APP_NAME_ADMIN:-voxstack-admin}
@@ -233,8 +233,8 @@ services:
   # OPENAI_API_KEY; without it /ws closes immediately with 1011.
   agent:
     build:
-      context: .
-      dockerfile: Dockerfile.agent
+      context: ..
+      dockerfile: deploy/Dockerfile.agent
     image: voxstack-agent:local
     environment:
       APP_NAME: ${AGENT_APP_NAME:-voxstack-agent}

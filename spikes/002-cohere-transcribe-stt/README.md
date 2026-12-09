@@ -1,6 +1,8 @@
 # Cohere Transcribe 2.0 STT benchmark
 
-Branch: `feature/cohere-transcribe-stt-bench`
+> Status: **complete, proposal open** — measurements done; candidate for a
+> future gateway batch endpoint backed by a second engine.
+> Branch: `feature/cohere-transcribe-stt-bench`.
 
 This note answers: **can [Cohere Transcribe 2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0)
 replace or complement the Voxtral STT engine in this stack?** It is an offline
@@ -33,12 +35,12 @@ the first pull); word timestamps work out of the box
 
 ## Method
 
-Harness: `benchmarks/stt/bench_stt.py` (added in this branch).
+Harness: `./bench_stt.py` (added in this branch).
 
 * Eval set: FLEURS validation, locales `en_us` / `de_de` / `el_gr`, 12 clips
   each + 2 concatenated long-form recordings per language (36 short + 6
   long, 42 clips, 488.8 s audio). Built with
-  `benchmarks/stt/fetch_dataset.py`; audio is git-ignored, the manifest
+  `./fetch_dataset.py`; audio is git-ignored, the manifest
   schema and result JSON are committed.
 * References are FLEURS `raw_transcription`; WER/CER use normalised text
   (lowercase, punctuation stripped). Cohere runs with explicit `language`
@@ -53,20 +55,20 @@ Harness: `benchmarks/stt/bench_stt.py` (added in this branch).
 Reproduce:
 
 ```bash
-python benchmarks/stt/fetch_dataset.py --languages en_us,de_de,el_gr
+python ./fetch_dataset.py --languages en_us,de_de,el_gr
 # vLLM (container on :8005, see "Serving" below)
-python benchmarks/stt/bench_stt.py --backend vllm \
+python ./bench_stt.py --backend vllm \
   --base-url http://127.0.0.1:8005 --model cohere --concurrency 4 \
-  --json-out benchmarks/stt/results/cohere-vllm-c4.json
+  --json-out ./results/cohere-vllm-c4.json
 # Voxtral baseline (stack engine on :8000)
-python benchmarks/stt/bench_stt.py --backend voxtral \
+python ./bench_stt.py --backend voxtral \
   --base-url http://127.0.0.1:8000 \
   --model mistralai/Voxtral-Mini-4B-Realtime-2602 \
-  --json-out benchmarks/stt/results/voxtral-realtime-c1.json
+  --json-out ./results/voxtral-realtime-c1.json
 # CPU GGUF
-python benchmarks/stt/bench_stt.py --backend crisp \
+python ./bench_stt.py --backend crisp \
   --crisp-model ~/models/cohere-transcribe-2-q8_0.gguf --crisp-threads 16 \
-  --json-out benchmarks/stt/results/cohere-crisp-q8_0.json
+  --json-out ./results/cohere-crisp-q8_0.json
 ```
 
 ## Results (42 clips, 488.8 s audio: en/de/el)

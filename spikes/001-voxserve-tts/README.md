@@ -1,6 +1,8 @@
 # VoxServe vs. vLLM-Omni for this stack
 
-Branch: `investigate/voxserve-benchmark`
+> Status: **closed** — VoxServe not adopted as a runtime. Finding adopted:
+> the gateway now passes vLLM-Omni streaming output through (SSE).
+> Branch: `investigate/voxserve-benchmark`.
 
 This note answers two questions:
 
@@ -55,7 +57,7 @@ in ~9–45 s.
 
 ## Method
 
-Harness: `benchmarks/voxserve/bench_tts.py` (added in this branch).
+Harness: `./bench_tts.py` (added in this branch).
 
 * Same three texts (short sentence, two sentences, paragraph) for every backend.
 * Same speaker (`ryan`, `english`) and model for both engines.
@@ -73,27 +75,27 @@ Reproduce:
 
 ```bash
 # vLLM-Omni engine already running on :8002
-python3 benchmarks/voxserve/bench_tts.py --backend vllm \
+python3 ./bench_tts.py --backend vllm \
   --base-url http://127.0.0.1:8002 --concurrency 1,2,4 --requests 12 \
-  --json-out benchmarks/voxserve/results/vllm-c1-2-4.json
-python3 benchmarks/voxserve/bench_tts.py --backend vllm-stream \
+  --json-out ./results/vllm-c1-2-4.json
+python3 ./bench_tts.py --backend vllm-stream \
   --base-url http://127.0.0.1:8002 --concurrency 1,2,4 --requests 12 \
-  --json-out benchmarks/voxserve/results/vllm-stream-c1-2-4.json
+  --json-out ./results/vllm-stream-c1-2-4.json
 
 # Gateway on :8100 fronting the :8002 engine
 VLLM_TTS_BASE_URL=http://127.0.0.1:8002 \
   .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8100
-python3 benchmarks/voxserve/bench_tts.py --backend vllm \
+python3 ./bench_tts.py --backend vllm \
   --base-url http://127.0.0.1:8100 --concurrency 1,4 --requests 12 \
-  --json-out benchmarks/voxserve/results/gateway-buffered-c1-4.json
-python3 benchmarks/voxserve/bench_tts.py --backend vllm-stream \
+  --json-out ./results/gateway-buffered-c1-4.json
+python3 ./bench_tts.py --backend vllm-stream \
   --base-url http://127.0.0.1:8100 --concurrency 1,4 --requests 12 \
-  --json-out benchmarks/voxserve/results/gateway-stream-c1-4.json
+  --json-out ./results/gateway-stream-c1-4.json
 
 # VoxServe running on :8005
-python3 benchmarks/voxserve/bench_tts.py --backend vox-openai \
+python3 ./bench_tts.py --backend vox-openai \
   --base-url http://127.0.0.1:8005 --concurrency 1,2,4 --requests 12 \
-  --json-out benchmarks/voxserve/results/vox-openai-c1-2-4.json
+  --json-out ./results/vox-openai-c1-2-4.json
 ```
 
 Engine launch as benchmarked (Rust runtime; add `--urgent-lane` for the urgent
@@ -105,7 +107,7 @@ lane rows):
   --port 8005 --max-batch-size 8 --max-context 2048
 ```
 
-Raw JSON is under `benchmarks/voxserve/results/`.
+Raw JSON is under `./results/`.
 
 ## Results
 
