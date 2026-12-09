@@ -1,0 +1,36 @@
+---
+title: "006 · Pocket TTS"
+sidebar_position: 7
+---
+
+import FilterTable from "@site/src/components/FilterTable";
+import VoiceSample from "@site/src/components/VoiceSample";
+import { cols006, rows006 } from "@site/src/data/spikes";
+
+# 006 · Pocket TTS
+
+**Question:** can [Pocket TTS](https://huggingface.co/kyutai/pocket-tts)
+(100M, CC-BY-4.0 gated weights, CPU-first) take TTS off the GPU entirely —
+and does audio-prompt cloning replace fixed CustomVoice speakers?
+**Status: complete, proposal open.**
+
+**Method:** `generate_audio_stream` (true chunk streaming) behind a minimal
+SSE spike server, same 3 agent-domain texts, c=1,2,4, plus a 1-clip
+voice-clone run from an `hf://` prompt and a GPU spot-check.
+
+<FilterTable columns={cols006} rows={rows006} placeholder="Filter… (try: clone, gpu)" />
+
+## Samples
+
+<div className="voice-grid">
+  <VoiceSample caption="CPU — short" src="audio/006/pocket-en-cpu/en-request.wav" />
+  <VoiceSample caption="GPU — short" src="audio/006/pocket-de-cpu/de-request.wav" note="German model, alba voice" />
+</div>
+The full EN/DE set is on the [voice comparison page](./voices).
+
+## Verdict
+
+Only true-streaming candidate (81 ms TTFA on CPU, 19 ms on GPU), 5.8× RTF
+with no GPU, cloning works. Gaps: official weights cover en/fr/de/es/it/pt
+only (no CJK); gated weights + prohibited-use clause to clear before any
+deploy. Full harness and raw JSON: `spikes/006-pocket-tts/` in the repo.

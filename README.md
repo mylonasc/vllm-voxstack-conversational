@@ -10,6 +10,12 @@
   <a href="docs/coverage.svg"><img src="docs/coverage.svg" alt="coverage: 68%"/></a>
 </p>
 
+<p align="center">
+  📖 <strong><a href="https://mylonasc.github.io/vllm-voxstack-conversational/">Documentation &amp; benchmark site</a></strong>
+  — guides, playable voice samples and filterable spike tables
+  (tracks <code>main</code>; enable GitHub Pages on first deploy, see below)
+</p>
+
 A small FastAPI gateway for **speech models** served by
 [vLLM](https://github.com/vllm-project/vllm): **Voxtral realtime
 speech-to-text** and **Qwen3-TTS CustomVoice text-to-speech** (through

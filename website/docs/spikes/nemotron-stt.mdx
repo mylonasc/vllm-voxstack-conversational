@@ -1,0 +1,31 @@
+---
+title: "007 · Nemotron streaming ASR"
+sidebar_position: 8
+---
+
+import FilterTable from "@site/src/components/FilterTable";
+import { cols007, rows007 } from "@site/src/data/spikes";
+
+# 007 · Nemotron streaming ASR
+
+**Question:** can [Nemotron streaming ASR](https://huggingface.co/nvidia/nemotron-speech-streaming-en-0.6b)
+(600M cache-aware FastConformer-RNNT, English-only) beat Voxtral on the agent
+loop's latency-accuracy curve?
+**Status: complete, proposal open — license-flagged** (NVIDIA Open Model
+License: card states commercial use is fine, but it is not OSI open-source).
+
+**Method:** Transformers streaming path (`TextIteratorStreamer` + chunked
+generator) behind a minimal batch+partials spike server, 14 English FLEURS
+clips at 160/560/1120 ms operating points plus a CPU leg. Note: concurrent
+streaming `generate` corrupts model state — the spike server serializes with
+a lock.
+
+<FilterTable columns={cols007} rows={rows007} placeholder="Filter… (try: 1120, cpu)" />
+
+## Verdict
+
+Partial-latency specialist: first partial in ~20 ms on GPU (75 ms CPU) at
+every setting, but final WER (7.5–9.1%) trails Cohere and Granite. No vLLM
+story (NeMo/Riva untested); CPU GGUF path is broken (missing tensor vs the
+available runtime). Full harness and raw JSON: `spikes/007-nemotron-stt/` in
+the repo.

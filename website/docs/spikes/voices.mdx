@@ -1,0 +1,57 @@
+---
+title: Voice samples — compare TTS engines
+sidebar_position: 1
+---
+
+import VoiceSample from "@site/src/components/VoiceSample";
+import { phrases, variants, clipUrl } from "@site/src/data/voices";
+
+# Voice samples
+
+The same four phrases in English and German, synthesized on every TTS variant
+so you can compare quality directly. Press play — all clips stream from this
+page, no account or GPU needed.
+
+- **Qwen3-TTS 0.6B** via vLLM (`ryan` voice). German is outside the
+  CustomVoice models' official language support — judge the accent.
+- **Libra-TTS** CUDA and ONNX (`nina` voice).
+- **Pocket TTS** (`alba` voice): English clips from the english model,
+  German clips from the german model.
+
+{phrases.map((phrase) => (
+  <section key={phrase.id}>
+    <h2>{phrase.id}</h2>
+    <p><strong>EN:</strong> {phrase.en}</p>
+    <div className="voice-grid">
+      {variants.filter((v) => v.en).map((v) => (
+        <VoiceSample
+          key={v.id + "-en"}
+          caption={`${v.label} — EN`}
+          src={clipUrl(v.dir, "en", phrase.id)}
+        />
+      ))}
+    </div>
+    <p><strong>DE:</strong> {phrase.de}</p>
+    <div className="voice-grid">
+      {variants.filter((v) => v.de).map((v) => (
+        <VoiceSample
+          key={v.id + "-de"}
+          caption={`${v.label} — DE`}
+          src={clipUrl(v.dir, "de", phrase.id)}
+        />
+      ))}
+    </div>
+  </section>
+))}
+
+## Reproduce them
+
+Each spike carries its synthesis script and the exact commands; e.g. for
+Libra:
+
+```bash
+python spikes/003-libra-tts/synth_voices.py --base-url http://127.0.0.1:8005 \
+  --voice nina --out-dir spikes/003-libra-tts/results/voices/libra-cuda
+```
+
+See the per-spike pages for method, full benchmark tables and verdicts.

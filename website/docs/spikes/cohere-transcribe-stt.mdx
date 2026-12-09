@@ -1,0 +1,32 @@
+---
+title: "002 · Cohere Transcribe 2.0 STT"
+sidebar_position: 3
+---
+
+import FilterTable from "@site/src/components/FilterTable";
+import { cols002, rows002 } from "@site/src/data/spikes";
+
+# 002 · Cohere Transcribe 2.0 STT
+
+**Question:** can [Cohere Transcribe 2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0)
+(2B, Apache-2.0, batch ASR) replace or complement the Voxtral STT engine?
+**Status: complete, proposal open** — 3.3% WER batch candidate.
+
+**Method:** 42 FLEURS clips (en/de/el, short + concatenated long-form),
+references are `raw_transcription`, vLLM served in the dedicated
+`vllm-openai:cohere-asr-v2` image, GGUF Q8_0 on CPU via CrispASR, Voxtral via
+the stack's own realtime WebSocket path.
+
+<FilterTable columns={cols002} rows={rows002} placeholder="Filter… (try: crisp, voxtral)" />
+
+On Voxtral's supported languages only (en+de): Cohere **3.21%** vs Voxtral
+8.18%. Greek is outside Voxtral's language list (101.78% — transliteration).
+The Q8_0 CPU quantization produced byte-identical transcripts to vLLM BF16 on
+all 42 clips. Word timestamps work out of the box via `verbose_json`.
+
+## Verdict
+
+Strictly better than routing files through Voxtral realtime at ~40× the
+throughput — the batch-endpoint candidate. Unchanged: live streaming stays on
+Voxtral (Cohere has no streaming mode). Full harness and raw JSON:
+`spikes/002-cohere-transcribe-stt/` in the repo.

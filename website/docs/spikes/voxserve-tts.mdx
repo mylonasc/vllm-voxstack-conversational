@@ -1,0 +1,33 @@
+---
+title: "001 · VoxServe vs vLLM-Omni"
+sidebar_position: 2
+---
+
+import FilterTable from "@site/src/components/FilterTable";
+import { cols001engine, rows001engine, rows001gateway } from "@site/src/data/spikes";
+
+# 001 · VoxServe vs vLLM-Omni
+
+**Question:** can [VoxServe](https://github.com/vox-serve/vox-serve) replace or
+improve the engines this stack runs? **Status: closed** — not adopted as a
+runtime. The actionable finding shipped instead: the gateway now passes
+vLLM-Omni's streaming output through as SSE, cutting measured end-to-end
+time-to-first-audio from ~0.8 s to ~20 ms without swapping any model.
+
+**Method:** same three agent-domain texts (short / medium / long) for every
+backend, same `ryan` voice and Qwen3-TTS-0.6B weights on both engines, TTFA =
+first PCM byte, p50/p95 over concurrency levels.
+
+## Engine latency (RTX 4090)
+
+<FilterTable columns={cols001engine} rows={rows001engine} placeholder="Filter… (try: sse, urgent, vox)" />
+
+## Gateway end-to-end (same client, before/after the SSE change)
+
+<FilterTable columns={cols001engine} rows={rows001gateway} placeholder="Filter gateway rows…" />
+
+## Verdict
+
+VoxServe cannot serve the STT side (no transcription runtime) and does not
+beat vLLM-Omni on TTS. The stack keeps vLLM-Omni. Full harness and raw JSON:
+`spikes/001-voxserve-tts/` in the repo.
