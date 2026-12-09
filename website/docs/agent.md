@@ -60,7 +60,7 @@ languages with no restart. Set them to pin a model instead.
 | `GET` | `/events?session=<id>` | SSE: turns, partials, tokens, stage states |
 | `WS` | `/ws?session=<id>` | 16 kHz PCM16 in/out; closes 1011 without `OPENAI_API_KEY` |
 
-Try it: `python -m http.server 5173 -d examples/browser`, open
+Try it: `./scripts/serve-demos.sh`, open
 `http://localhost:5173/agent.html`, press Talk. To hear the [spike
 voices](./spikes/voices) in a real conversation, load the corresponding
 engine model from the admin dashboard first — the agent follows it.

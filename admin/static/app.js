@@ -409,6 +409,45 @@
       empty.textContent = "No entry points configured.";
       row.appendChild(empty);
     }
+    void checkDemosServer(links);
+  }
+
+  async function checkDemosServer(links) {
+    // The demo pages are static files served by ./scripts/serve-demos.sh, not
+    // by any container. If that server is down the links above go nowhere, so
+    // say so and name the script. Probed from the browser: the admin API has
+    // no view of the operator's localhost.
+    const hint = $("demos-hint");
+    if (!hint) return;
+    hint.classList.add("hidden");
+    const base = demoBaseUrl(links);
+    if (!base) return;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 4000);
+    try {
+      await fetch(base + "/", { mode: "no-cors", signal: ctrl.signal });
+    } catch (error) {
+      hint.textContent =
+        "Standalone demo server not running at " +
+        base +
+        " — start it with ./scripts/serve-demos.sh (the pipeline and docs links above work without it).";
+      hint.classList.remove("hidden");
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function demoBaseUrl(links) {
+    for (const key of ["agent_pipeline", "stt_demo", "tts_demo"]) {
+      if (links[key]) {
+        try {
+          return new URL(links[key]).origin;
+        } catch (error) {
+          return null;
+        }
+      }
+    }
+    return null;
   }
 
   async function refreshCatalog() {

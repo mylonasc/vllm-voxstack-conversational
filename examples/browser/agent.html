@@ -153,10 +153,21 @@
       }
       .orb.talking { box-shadow: 0 0 24px #41d18f88; transform: scale(1.05); }
       .orb.listening { box-shadow: 0 0 24px #6ea8fe66; }
+      .backend-warning {
+        border: 1px solid #6a2b2b;
+        background: #2a1414;
+        color: #ffb4b4;
+        border-radius: 10px;
+        padding: 10px 14px;
+        margin: 0 0 16px;
+      }
+      .backend-warning[hidden] { display: none; }
+      .backend-warning code { color: #ffd9d9; }
     </style>
   </head>
   <body>
     <main>
+      <div id="backend-warning" class="backend-warning" role="alert" hidden></div>
       <h1>VoxStack voice agent demo</h1>
       <p class="lede">
         Talks to the Pipecat agent at <code>/ws</code> (16 kHz PCM in/out) and
@@ -258,6 +269,55 @@
         const el = $("status");
         el.textContent = text;
         el.className = "status" + (kind ? " " + kind : "");
+      }
+
+      function escapeHtml(text) {
+        return String(text)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;");
+      }
+
+      async function checkBackend() {
+        // Warn when the agent (or the gateway behind it) is not running, and
+        // say exactly what to start. Runs on load and when the URL changes.
+        // /ready is 200 only when the gateway answers; /health also reports
+        // whether OPENAI_API_KEY is configured.
+        const banner = $("backend-warning");
+        const base = ($("url").value || "").trim().replace(/\/+$/, "");
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 5000);
+        try {
+          const health = await fetch(base + "/health", { signal: ctrl.signal });
+          if (!health.ok) throw new Error("HTTP " + health.status);
+          const info = await health.json();
+          if (!info.openai_configured) {
+            banner.innerHTML =
+              "Agent is up, but <code>OPENAI_API_KEY</code> is not configured — " +
+              "the voice pipeline will close immediately. Set it in <code>.env</code> " +
+              "and restart the agent (<code>docker compose -f deploy/compose.yaml up -d agent</code>).";
+            banner.hidden = false;
+            return;
+          }
+          const ready = await fetch(base + "/ready", { signal: ctrl.signal });
+          if (!ready.ok) {
+            banner.innerHTML =
+              "Agent is up, but its gateway at <code>" + escapeHtml(base) + "</code> " +
+              "reports unavailable — the voice pipeline needs the gateway. " +
+              "Start it with <code>docker compose -f deploy/compose.yaml up -d api</code>.";
+            banner.hidden = false;
+            return;
+          }
+          banner.hidden = true;
+        } catch (error) {
+          banner.innerHTML =
+            "Agent at <code>" + escapeHtml(base) + "</code> is not reachable. " +
+            "Start it with <code>docker compose -f deploy/compose.yaml up -d agent</code> " +
+            "(and serve these demos with <code>./scripts/serve-demos.sh</code>).";
+          banner.hidden = false;
+        } finally {
+          clearTimeout(timer);
+        }
       }
 
       function setOrb(mode) {
@@ -550,6 +610,8 @@
         $("stop").disabled = true;
       }
 
+      $("url").addEventListener("change", checkBackend);
+      checkBackend();
       $("start").addEventListener("click", start);
       $("stop").addEventListener("click", () => stop(false));
     </script>
