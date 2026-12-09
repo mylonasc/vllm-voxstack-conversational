@@ -329,7 +329,40 @@
   async function refreshStatus() {
     const data = await api("/api/status");
     renderStatus(data);
+    renderEngineAvailability(data);
     return data;
+  }
+
+  function renderEngineAvailability(status) {
+    // Grey out the TTS engine while its supervisor is unreachable so a load
+    // cannot fail with a DNS error; the hint tells the operator to start
+    // the vllm-tts service.
+    const tts = (status && status.supervisor_tts) || {};
+    const configured = status && status.tts_configured !== false;
+    const reachable = !configured || !!tts.reachable;
+    for (const id of ["load-engine", "log-engine"]) {
+      const select = $(id);
+      if (!select) continue;
+      const option = select.querySelector('option[value="tts"]');
+      if (option) {
+        option.disabled = !reachable;
+        option.textContent = reachable
+          ? "TTS engine (:8002)"
+          : "TTS engine (:8002) — not running";
+      }
+      if (!reachable && select.value === "tts") select.value = "stt";
+    }
+    const hint = $("engine-hint");
+    if (!hint) return;
+    if (reachable) {
+      hint.classList.add("hidden");
+      return;
+    }
+    hint.classList.remove("hidden");
+    hint.textContent =
+      "TTS engine supervisor unreachable" +
+      (tts.error ? ` (${tts.error})` : "") +
+      " — start the vllm-tts service to load TTS models.";
   }
 
   const PIPELINE_LINKS = [

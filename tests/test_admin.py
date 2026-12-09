@@ -455,6 +455,27 @@ def test_load_is_forwarded_to_supervisor(upstream) -> None:
     assert ("POST", "/load") in state.calls
 
 
+def test_load_to_unreachable_tts_engine_names_the_service(upstream) -> None:
+    # Mirrors the real failure: the vllm-tts container was never started, so
+    # DNS resolution fails. The 502 must name the engine, the URL and the
+    # service to start instead of leaking a bare errno.
+    _, url = upstream
+    settings = make_admin(
+        url, supervisor_tts_url="http://vllm-tts.invalid:8001"
+    )
+    with TestClient(create_app(settings)) as client:
+        response = client.post(
+            "/api/models/load",
+            json={"model": "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice", "engine": "tts"},
+        )
+
+    assert response.status_code == 502
+    detail = response.json()["detail"]
+    assert "TTS engine supervisor unreachable" in detail
+    assert "http://vllm-tts.invalid:8001" in detail
+    assert "docker compose up -d vllm-tts" in detail
+
+
 def test_unload_and_restart_are_forwarded(upstream) -> None:
     state, url = upstream
     with TestClient(create_app(make_admin(url))) as client:

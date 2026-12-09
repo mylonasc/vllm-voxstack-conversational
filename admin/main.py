@@ -29,6 +29,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any
+from urllib.parse import urlparse
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
@@ -65,6 +66,30 @@ def _detail(response: httpx.Response) -> str:
         return str(payload["detail"])
     text = response.text.strip()
     return text[:500] if text else response.reason_phrase
+
+
+def _unreachable_detail(
+    current: AdminSettings, engine: str | None, supervisor_url: str, exc: Exception
+) -> str:
+    """Explain a dead engine supervisor in operator terms.
+
+    A bare errno (``[Errno -3] Temporary failure in name resolution``) means
+    the engine container is not on the network — almost always "never
+    started", not a network problem. Name the engine, the URL and the
+    service to start.
+    """
+
+    service = urlparse(supervisor_url).hostname or "supervisor"
+    label = "TTS" if _is_tts_engine(engine) else "STT"
+    return (
+        f"{label} engine supervisor unreachable at {supervisor_url} ({exc}) — "
+        f"is the {service} service running? "
+        f"Start it with `docker compose up -d {service}`."
+    )
+
+
+def _is_tts_engine(engine: str | None) -> bool:
+    return (engine or "").strip().lower() in {"tts", "qwen3-tts", "qwen"}
 
 
 def public_links(settings: AdminSettings) -> dict[str, str]:
@@ -347,7 +372,7 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
         empty value) selects the default STT engine.
         """
 
-        if (engine or "").strip().lower() in {"tts", "qwen3-tts", "qwen"}:
+        if _is_tts_engine(engine):
             if not current.supervisor_tts_url:
                 raise HTTPException(
                     status_code=400, detail="no TTS engine configured"
@@ -363,9 +388,10 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
         current: AdminSettings = request.app.state.settings
         client: httpx.AsyncClient = request.app.state.http_client
         engine = payload.pop("engine", None) if payload else None
+        supervisor_url = _supervisor_url_for(current, engine)
         try:
             response = await client.post(
-                f"{_supervisor_url_for(current, engine)}{path}",
+                f"{supervisor_url}{path}",
                 headers=current.supervisor_headers,
                 json=payload,
                 timeout=current.control_timeout,
@@ -373,7 +399,7 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
         except httpx.HTTPError as exc:
             raise HTTPException(
                 status_code=502,
-                detail=f"supervisor unreachable: {exc}",
+                detail=_unreachable_detail(current, engine, supervisor_url, exc),
             ) from exc
 
         body = _json_or_none(response)
