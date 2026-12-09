@@ -9,6 +9,7 @@ Adding a model is two lines: implement :class:`STTBackend` /
 from __future__ import annotations
 
 from app.adapters.base import BackendError, BackendInfo
+from app.adapters.libra import LibraTTSAdapter
 from app.adapters.openai_audio import OpenAISpeechTTS, OpenAITranscriptionsSTT
 from app.adapters.stt import STTBackend
 from app.adapters.tts import TTSBackend
@@ -21,6 +22,7 @@ STT_BACKENDS: dict[str, type[STTBackend]] = {
 
 TTS_BACKENDS: dict[str, type[TTSBackend]] = {
     "openai-speech": OpenAISpeechTTS,
+    "libra-tts": LibraTTSAdapter,
 }
 
 

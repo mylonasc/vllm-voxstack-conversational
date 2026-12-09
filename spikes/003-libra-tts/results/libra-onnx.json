@@ -1,0 +1,311 @@
+{
+  "base_url": "http://127.0.0.1:8006",
+  "voice": "nina",
+  "summaries": [
+    {
+      "concurrency": 1,
+      "ok": 9,
+      "requests": 9,
+      "req_per_second": 0.1160314987359152,
+      "rtf": 1.1479382941606544,
+      "ttfa_p50_ms": 7278.573085000971,
+      "ttfa_p95_ms": 16336.628013203153,
+      "latency_p50_ms": 7281.056059000548,
+      "latency_p95_ms": 16344.174508201831
+    },
+    {
+      "concurrency": 2,
+      "ok": 9,
+      "requests": 9,
+      "req_per_second": 0.15177808506782361,
+      "rtf": 1.5015911882710018,
+      "ttfa_p50_ms": 10786.825896000664,
+      "ttfa_p95_ms": 23460.86475240154,
+      "latency_p50_ms": 10790.854987004423,
+      "latency_p95_ms": 23468.239978401107
+    },
+    {
+      "concurrency": 4,
+      "ok": 9,
+      "requests": 9,
+      "req_per_second": 0.19609495118876252,
+      "rtf": 1.9400327170941574,
+      "ttfa_p50_ms": 15373.048187000677,
+      "ttfa_p95_ms": 34034.16889280052,
+      "latency_p50_ms": 15376.641964001465,
+      "latency_p95_ms": 34043.32489840017
+    }
+  ],
+  "requests": [
+    {
+      "text_key": "short",
+      "concurrency": 1,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 2213.6233519995585,
+      "total_ms": 2214.5135370010394,
+      "audio_seconds": 2.56,
+      "realtime_factor": 1.1560100930639732
+    },
+    {
+      "text_key": "medium",
+      "concurrency": 1,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 7570.738770999014,
+      "total_ms": 7574.093173003348,
+      "audio_seconds": 8.56,
+      "realtime_factor": 1.1301682992903705
+    },
+    {
+      "text_key": "long",
+      "concurrency": 1,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 16206.973934000416,
+      "total_ms": 16218.100614998548,
+      "audio_seconds": 18.56,
+      "realtime_factor": 1.144400348758205
+    },
+    {
+      "text_key": "short",
+      "concurrency": 1,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 2163.2025350045296,
+      "total_ms": 2164.0577320067678,
+      "audio_seconds": 2.56,
+      "realtime_factor": 1.1829628951839783
+    },
+    {
+      "text_key": "medium",
+      "concurrency": 1,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 7272.888318002515,
+      "total_ms": 7275.4878429987,
+      "audio_seconds": 8.56,
+      "realtime_factor": 1.1765534057262432
+    },
+    {
+      "text_key": "long",
+      "concurrency": 1,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 16394.630850001704,
+      "total_ms": 16402.445286999864,
+      "audio_seconds": 18.56,
+      "realtime_factor": 1.1315386014248836
+    },
+    {
+      "text_key": "short",
+      "concurrency": 1,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 2177.5667809997685,
+      "total_ms": 2178.4563530018204,
+      "audio_seconds": 2.56,
+      "realtime_factor": 1.1751440401697417
+    },
+    {
+      "text_key": "medium",
+      "concurrency": 1,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 7278.573085000971,
+      "total_ms": 7281.056059000548,
+      "audio_seconds": 8.56,
+      "realtime_factor": 1.175653631923143
+    },
+    {
+      "text_key": "long",
+      "concurrency": 1,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 16249.623758005328,
+      "total_ms": 16256.768340004783,
+      "audio_seconds": 18.56,
+      "realtime_factor": 1.1416783220271034
+    },
+    {
+      "text_key": "short",
+      "concurrency": 2,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 3037.4402410016046,
+      "total_ms": 3038.4453000006033,
+      "audio_seconds": 2.56,
+      "realtime_factor": 0.84253614833859
+    },
+    {
+      "text_key": "medium",
+      "concurrency": 2,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 10379.004018999694,
+      "total_ms": 10382.473240999389,
+      "audio_seconds": 8.56,
+      "realtime_factor": 0.8244663676278388
+    },
+    {
+      "text_key": "long",
+      "concurrency": 2,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 23517.0561920022,
+      "total_ms": 23523.780529998476,
+      "audio_seconds": 18.56,
+      "realtime_factor": 0.7889888267037493
+    },
+    {
+      "text_key": "short",
+      "concurrency": 2,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 3121.063190003042,
+      "total_ms": 3122.4662690001423,
+      "audio_seconds": 2.56,
+      "realtime_factor": 0.8198647413474696
+    },
+    {
+      "text_key": "medium",
+      "concurrency": 2,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 10846.280216006562,
+      "total_ms": 10849.634407000849,
+      "audio_seconds": 8.56,
+      "realtime_factor": 0.7889666765616142
+    },
+    {
+      "text_key": "long",
+      "concurrency": 2,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 23376.577593000547,
+      "total_ms": 23384.929151005053,
+      "audio_seconds": 18.56,
+      "realtime_factor": 0.7936735612988725
+    },
+    {
+      "text_key": "short",
+      "concurrency": 2,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 3164.4080039986875,
+      "total_ms": 3165.8025450014975,
+      "audio_seconds": 2.56,
+      "realtime_factor": 0.8086417152080434
+    },
+    {
+      "text_key": "medium",
+      "concurrency": 2,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 10786.825896000664,
+      "total_ms": 10790.854987004423,
+      "audio_seconds": 8.56,
+      "realtime_factor": 0.7932642974360167
+    },
+    {
+      "text_key": "long",
+      "concurrency": 2,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 18772.115235995443,
+      "total_ms": 18778.042248995916,
+      "audio_seconds": 18.56,
+      "realtime_factor": 0.9883884461380644
+    },
+    {
+      "text_key": "short",
+      "concurrency": 4,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 4597.251957995468,
+      "total_ms": 4599.499560994445,
+      "audio_seconds": 2.56,
+      "realtime_factor": 0.556582290323452
+    },
+    {
+      "text_key": "medium",
+      "concurrency": 4,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 15063.107508001849,
+      "total_ms": 15067.538422998041,
+      "audio_seconds": 8.56,
+      "realtime_factor": 0.5681087221874684
+    },
+    {
+      "text_key": "long",
+      "concurrency": 4,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 34140.626246000465,
+      "total_ms": 34150.99534000183,
+      "audio_seconds": 18.56,
+      "realtime_factor": 0.5434687866406123
+    },
+    {
+      "text_key": "short",
+      "concurrency": 4,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 4518.020363997493,
+      "total_ms": 4519.818224995106,
+      "audio_seconds": 2.56,
+      "realtime_factor": 0.5663944593707133
+    },
+    {
+      "text_key": "medium",
+      "concurrency": 4,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 15373.048187000677,
+      "total_ms": 15376.641964001465,
+      "audio_seconds": 8.56,
+      "realtime_factor": 0.5566885162599202
+    },
+    {
+      "text_key": "long",
+      "concurrency": 4,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 33874.482863000594,
+      "total_ms": 33881.81923599768,
+      "audio_seconds": 18.56,
+      "realtime_factor": 0.5477864063533211
+    },
+    {
+      "text_key": "short",
+      "concurrency": 4,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 4679.683654001565,
+      "total_ms": 4681.432143996062,
+      "audio_seconds": 2.56,
+      "realtime_factor": 0.5468412061217636
+    },
+    {
+      "text_key": "medium",
+      "concurrency": 4,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 16087.522461995832,
+      "total_ms": 16091.235492000123,
+      "audio_seconds": 8.56,
+      "realtime_factor": 0.53196661028643
+    },
+    {
+      "text_key": "long",
+      "concurrency": 4,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 25992.25334700168,
+      "total_ms": 25999.045022996143,
+      "audio_seconds": 18.56,
+      "realtime_factor": 0.7138723742961978
+    }
+  ]
+}
