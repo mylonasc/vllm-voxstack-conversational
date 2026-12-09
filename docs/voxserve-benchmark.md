@@ -9,10 +9,10 @@ This note answers two questions:
 2. If not, is there an engine-level change worth making anyway?
 
 The short answer: **VoxServe cannot serve the STT side of this stack, and on the
-TTS side it does not beat vLLM-Omni.** The useful finding is that the current
-gateway throws away vLLM-Omni's streaming output; enabling SSE passthrough
-lowers TTS time-to-first-audio from ~0.7–1.6 s to ~15–30 ms without swapping any
-model or runtime.
+TTS side it does not beat vLLM-Omni.** The useful finding was that the gateway
+was throwing away vLLM-Omni's streaming output; SSE passthrough is now
+implemented and lowers measured end-to-end TTS time-to-first-audio from ~0.8 s
+to ~20 ms without swapping any model or runtime.
 
 ## Compatibility
 
@@ -80,6 +80,16 @@ python3 benchmarks/voxserve/bench_tts.py --backend vllm-stream \
   --base-url http://127.0.0.1:8002 --concurrency 1,2,4 --requests 12 \
   --json-out benchmarks/voxserve/results/vllm-stream-c1-2-4.json
 
+# Gateway on :8100 fronting the :8002 engine
+VLLM_TTS_BASE_URL=http://127.0.0.1:8002 \
+  .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8100
+python3 benchmarks/voxserve/bench_tts.py --backend vllm \
+  --base-url http://127.0.0.1:8100 --concurrency 1,4 --requests 12 \
+  --json-out benchmarks/voxserve/results/gateway-buffered-c1-4.json
+python3 benchmarks/voxserve/bench_tts.py --backend vllm-stream \
+  --base-url http://127.0.0.1:8100 --concurrency 1,4 --requests 12 \
+  --json-out benchmarks/voxserve/results/gateway-stream-c1-4.json
+
 # VoxServe running on :8005
 python3 benchmarks/voxserve/bench_tts.py --backend vox-openai \
   --base-url http://127.0.0.1:8005 --concurrency 1,2,4 --requests 12 \
@@ -123,6 +133,21 @@ TTFA p50 / E2E p50 in ms; req/s and RTF are wall-clock over the whole level.
 | VoxServe urgent lane | 4 | 12/12 | 2.28 | 26.3x | 108 | 128 | 1236 | 2568 |
 | VoxServe urgent lane | 8 | 16/16 | 4.39 | 47.0x | 121 | 174 | 1285 | 2675 |
 
+### Gateway end-to-end
+
+The same client against the gateway on `:8100` (fronting the `:8002` engine),
+before and after the SSE passthrough change:
+
+| Gateway path | c | OK | req/s | RTF | TTFA p50 | TTFA p95 | E2E p50 | E2E p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Buffered (previous behaviour) | 1 | 12/12 | 1.11 | 12.2x | 794 | 1563 | 794 | 1564 |
+| Buffered (previous behaviour) | 4 | 12/12 | 3.15 | 33.4x | 834 | 1720 | 835 | 1721 |
+| SSE passthrough (`"stream": true`) | 1 | 12/12 | 1.09 | 12.3x | **18** | 21 | 792 | 1720 |
+| SSE passthrough (`"stream": true`) | 4 | 12/12 | 3.23 | 36.8x | **22** | 26 | 939 | 1775 |
+
+The change affects only what the client sees first; total synthesis work (and
+therefore E2E) is unchanged, as expected.
+
 ### Streaming granularity
 
 TTFA alone can flatter a backend that sends a tiny first chunk and then stalls.
@@ -145,12 +170,13 @@ jitter buffer, vLLM is already ahead at 0.1 s and 0.5 s.
   same 0.6B weights and speaker, vLLM-Omni's streaming endpoint has lower TTFA
   (19–27 ms vs 108–128 ms at c=4/8), higher throughput (3.46 vs 2.28 req/s at
   c=4; 6.15 vs 4.39 at c=8) and lower E2E p50 at every concurrency level.
-* **The current gateway, not the engine, is the latency problem.** The gateway
-  buffers the upstream response (`app/main.py`, `text_to_speech`), so clients
-  see the full synthesis time as TTFA. The engine already supports
-  `"stream": true` and returns SSE `speech.audio.delta` events with base64 PCM.
-  Passing that through would cut current TTFA by roughly 40–50× at c=1 and
-  ~80× at c=4, with no model change.
+* **The current gateway, not the engine, is the latency problem.** The previous
+  gateway buffered the upstream response (`app/main.py`, `text_to_speech`), so
+  clients saw the full synthesis time as TTFA. The engine already supports
+  `"stream": true` and returns SSE `speech.audio.delta` events with base64 PCM;
+  forwarding that through the gateway now cuts measured end-to-end TTFA from
+  **794 ms to 18 ms at c=1** and from **834 ms to 22 ms at c=4**, with no model
+  change and no measurable E2E regression.
 * **VoxServe's own advantages are real but narrow:** a native Rust runtime,
   fine-grained chunk cadence, an urgent lane for first chunks, and support for
   several TTS/STS models. They do not outweigh a second runtime that cannot
@@ -164,12 +190,13 @@ jitter buffer, vLLM is already ahead at 0.1 s and 0.5 s.
 ## Recommendation
 
 1. **Keep vLLM-Omni for both STT and TTS.** Do not add VoxServe to the stack.
-2. **Make the gateway stream TTS.** In `app/main.py`, replace the buffered
-   `client.post(...)` + `Response(content=upstream.content)` with
-   `client.stream(...)` and a `StreamingResponse`, forwarding the client's
-   `stream` flag and the upstream `content-type` (SSE for `text/event-stream`,
-   WAV/PCM otherwise). This is the change with the largest user-visible impact
-   and no new dependency.
+2. **Make the gateway stream TTS.** In `app/main.py`, the buffered
+   `client.post(...)` + `Response(content=upstream.content)` path now has a
+   `client.send(..., stream=True)` + `StreamingResponse` branch, selected by
+   `"stream": true`; it forwards the upstream `content-type` (SSE for
+   `text/event-stream`, WAV/PCM otherwise). Tested in `tests/test_api.py`.
+   This is the change with the largest user-visible impact and no new
+   dependency.
 3. If VoxServe is revisited later, scope it to TTS only, pin a container image
    with a normal CUDA toolkit, and benchmark against the **streaming** vLLM path
    (not the buffered one). The current data says the engine swap is unnecessary.

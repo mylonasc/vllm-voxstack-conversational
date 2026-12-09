@@ -295,6 +295,49 @@ class _FakeTTSClient:
         pass
 
 
+class _FakeTTSStreamResponse:
+    def __init__(
+        self,
+        chunks: list[bytes] | None = None,
+        *,
+        status_code: int = 200,
+        content_type: str = "text/event-stream",
+        body: bytes = b"",
+    ) -> None:
+        self.chunks = chunks or []
+        self.status_code = status_code
+        self.headers = {"content-type": content_type}
+        self._body = body
+        self.closed = False
+
+    async def aiter_raw(self):
+        for chunk in self.chunks:
+            yield chunk
+
+    async def aread(self) -> bytes:
+        return self._body
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+
+class _FakeTTSStreamClient:
+    def __init__(self, response: _FakeTTSStreamResponse) -> None:
+        self.response = response
+        self.calls: list[dict] = []
+
+    def build_request(self, method, url, *, headers=None, json=None, timeout=None):
+        self.calls.append({"method": method, "url": url, "json": json})
+        return object()
+
+    async def send(self, request, *, stream=False, timeout=None):
+        assert stream is True
+        return self.response
+
+    async def aclose(self) -> None:
+        pass
+
+
 def test_tts_proxies_to_upstream_with_default_model(make_client, fake_vllm) -> None:
     client = make_client()
     fake = _FakeTTSClient()
@@ -334,6 +377,52 @@ def test_tts_model_prefers_tts_state_file(make_client, tmp_path) -> None:
 
     assert client.post("/v1/audio/speech", json={"input": "hi"}).status_code == 200
     assert fake.calls[0]["json"]["model"] == "org/tts-model"
+
+
+def test_tts_streams_upstream_sse_when_requested(make_client, fake_vllm) -> None:
+    client = make_client()
+    fake = _FakeTTSStreamClient(
+        _FakeTTSStreamResponse([b"data: one\n\n", b"data: two\n\n"])
+    )
+    client.app.state.http_client = fake
+
+    response = client.post(
+        "/v1/audio/speech",
+        json={"input": "hi", "stream": True},
+    )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert response.headers["cache-control"] == "no-cache"
+    assert response.headers["x-accel-buffering"] == "no"
+    assert response.content == b"data: one\n\ndata: two\n\n"
+    assert fake.calls[0]["method"] == "POST"
+    assert fake.calls[0]["url"].startswith(f"http://127.0.0.1:{fake_vllm.port}")
+    assert fake.calls[0]["url"].endswith("/v1/audio/speech")
+    assert fake.calls[0]["json"]["model"] == "test-model"
+    assert fake.calls[0]["json"]["stream"] is True
+    assert fake.response.closed is True
+
+
+def test_tts_stream_preserves_upstream_error(make_client) -> None:
+    client = make_client()
+    fake = _FakeTTSStreamClient(
+        _FakeTTSStreamResponse(
+            status_code=400,
+            content_type="application/json",
+            body=b'{"detail": "unknown voice"}',
+        )
+    )
+    client.app.state.http_client = fake
+
+    response = client.post(
+        "/v1/audio/speech",
+        json={"input": "hi", "stream": True},
+    )
+
+    assert response.status_code == 400
+    assert response.json() == {"detail": "unknown voice"}
+    assert fake.response.closed is True
 
 
 def test_tts_requires_input(make_client) -> None:

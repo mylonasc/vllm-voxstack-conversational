@@ -448,8 +448,8 @@ transcription delay is 480 ms, so expect partials to trail the speaker slightly.
 ### `POST /v1/audio/speech` — text-to-speech
 
 Available when the engine runs a Qwen3-TTS CustomVoice model. The gateway
-forwards the JSON body to vLLM and streams the audio bytes back, defaulting
-`model` to the currently served model:
+forwards the JSON body to vLLM, defaults `model` to the currently served model
+and returns the upstream audio content type:
 
 ```bash
 curl -s http://localhost:8100/v1/audio/speech \
@@ -458,10 +458,25 @@ curl -s http://localhost:8100/v1/audio/speech \
   --output speech.wav
 ```
 
+Add `"stream": true` to pass vLLM-Omni's SSE stream through as it is written
+instead of buffering the whole utterance. Audio then starts as soon as the
+first chunk is ready (~15 ms instead of ~0.7 s on the reference host):
+
+```bash
+curl -N http://localhost:8100/v1/audio/speech \
+  -H "Content-Type: application/json" \
+  -d '{"input": "Hello from VoxStack.", "voice": "ryan", "stream": true}'
+```
+
+Streaming responses are `text/event-stream`; each `speech.audio.delta` event
+carries base64 PCM in `audio` plus `sample_rate` and `channels`. The gateway
+also adds `Cache-Control: no-cache` and `X-Accel-Buffering: no` so proxies do
+not re-buffer the stream. Without `stream`, the response is buffered and the
+content type follows the requested `response_format` (WAV by default).
+
 The request needs `input` (the text); `voice` selects a predefined CustomVoice
-speaker and `model` overrides the served model. Responses carry the upstream
-audio content type. When a Voxtral model is loaded instead, this endpoint
-returns the upstream error (usually `404` or `400`).
+speaker and `model` overrides the served model. When a Voxtral model is loaded
+instead, this endpoint returns the upstream error (usually `404` or `400`).
 
 ### `WS /v1/stream` — simple protocol
 

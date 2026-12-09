@@ -44,7 +44,13 @@ from fastapi import (
     WebSocket,
 )
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, PlainTextResponse, Response
+from fastapi.responses import (
+    JSONResponse,
+    PlainTextResponse,
+    Response,
+    StreamingResponse,
+)
+from starlette.background import BackgroundTask
 
 from . import __version__
 from .audio import (
@@ -340,23 +346,76 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         client: httpx.AsyncClient = request.app.state.http_client
         url = settings.tts_http_url(settings.vllm_tts_path)
-        try:
-            upstream = await client.post(
-                url,
-                headers=_upstream_headers(settings),
-                json=body,
-                timeout=settings.tts_timeout,
+        headers = _upstream_headers(settings)
+        timeout = httpx.Timeout(
+            settings.tts_timeout, connect=settings.upstream_connect_timeout
+        )
+
+        # Clients opt into streaming with the same ``"stream": true`` flag the
+        # engine understands.  In that mode vLLM-Omni answers with SSE frames
+        # of base64 PCM, so pass bytes through as they arrive instead of
+        # waiting for the whole utterance.  Non-streaming requests keep the
+        # buffered behaviour and upstream error responses are still returned
+        # verbatim with their status code.
+        if not body.get("stream"):
+            try:
+                upstream = await client.post(
+                    url,
+                    headers=headers,
+                    json=body,
+                    timeout=timeout,
+                )
+            except httpx.HTTPError as exc:
+                raise HTTPException(
+                    status_code=502, detail=f"Timed out while talking to vLLM: {exc}"
+                ) from exc
+
+            media_type = upstream.headers.get(
+                "content-type", "application/octet-stream"
             )
+            return Response(
+                content=upstream.content,
+                status_code=upstream.status_code,
+                media_type=media_type,
+            )
+
+        upstream_request = client.build_request(
+            "POST", url, headers=headers, json=body, timeout=timeout
+        )
+        try:
+            upstream = await client.send(upstream_request, stream=True)
         except httpx.HTTPError as exc:
             raise HTTPException(
                 status_code=502, detail=f"Timed out while talking to vLLM: {exc}"
             ) from exc
 
-        media_type = upstream.headers.get("content-type", "application/octet-stream")
-        return Response(
-            content=upstream.content,
+        media_type = upstream.headers.get("content-type", "audio/wav")
+        if upstream.status_code != 200:
+            content = await upstream.aread()
+            await upstream.aclose()
+            return Response(
+                content=content,
+                status_code=upstream.status_code,
+                media_type=media_type,
+            )
+
+        async def relay() -> AsyncIterator[bytes]:
+            async for chunk in upstream.aiter_raw():
+                yield chunk
+
+        response_headers: dict[str, str] = {}
+        if "text/event-stream" in media_type.lower():
+            # Ask intermediaries not to buffer the event stream.
+            response_headers = {
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+            }
+        return StreamingResponse(
+            relay(),
             status_code=upstream.status_code,
             media_type=media_type,
+            headers=response_headers,
+            background=BackgroundTask(upstream.aclose),
         )
 
     return app
