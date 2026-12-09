@@ -1,0 +1,49 @@
+{
+  "base_url": "http://127.0.0.1:8017",
+  "voice": "alba",
+  "summaries": [
+    {
+      "concurrency": 1,
+      "ok": 3,
+      "requests": 3,
+      "req_per_second": 2.4101694535554903,
+      "rtf": 18.574372588734313,
+      "ttfa_p50_ms": 18.680922003113665,
+      "ttfa_p95_ms": 19.28099880242371,
+      "latency_p50_ms": 364.95437499979744,
+      "latency_p95_ms": 730.9056690988655
+    }
+  ],
+  "requests": [
+    {
+      "text_key": "short",
+      "concurrency": 1,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 18.680922003113665,
+      "total_ms": 108.12202400120441,
+      "audio_seconds": 1.76,
+      "realtime_factor": 16.27790467537303
+    },
+    {
+      "text_key": "medium",
+      "concurrency": 1,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 19.34767400234705,
+      "total_ms": 364.95437499979744,
+      "audio_seconds": 6.72,
+      "realtime_factor": 18.41326056169002
+    },
+    {
+      "text_key": "long",
+      "concurrency": 1,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 16.632695995213,
+      "total_ms": 771.5669239987619,
+      "audio_seconds": 14.64,
+      "realtime_factor": 18.97437480099068
+    }
+  ]
+}
