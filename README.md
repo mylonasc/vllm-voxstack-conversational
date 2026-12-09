@@ -478,6 +478,26 @@ The request needs `input` (the text); `voice` selects a predefined CustomVoice
 speaker and `model` overrides the served model. When a Voxtral model is loaded
 instead, this endpoint returns the upstream error (usually `404` or `400`).
 
+The 0.6B CustomVoice checkpoint ships these speakers (the engine also lists them
+at `GET /v1/audio/voices`). Use each speaker's native language in `language`
+(`Auto` is the default) for the best results:
+
+| Voice | Description | Native language |
+| --- | --- | --- |
+| `vivian` | Bright young female voice | Chinese |
+| `serena` | Warm, gentle young female voice | Chinese |
+| `uncle_fu` | Seasoned male voice, mellow timbre | Chinese |
+| `dylan` | Youthful Beijing male voice | Chinese (Beijing) |
+| `eric` | Lively Chengdu male voice | Chinese (Sichuan) |
+| `ryan` | Dynamic male voice with rhythm | English |
+| `aiden` | Sunny American male voice | English |
+| `ono_anna` | Playful Japanese female voice | Japanese |
+| `sohee` | Warm Korean female voice | Korean |
+| `default` | Model default voice | — |
+
+The model also supports German, French, Russian, Portuguese, Spanish and
+Italian via `language`.
+
 ### `WS /v1/stream` — simple protocol
 
 Query parameters:

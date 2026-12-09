@@ -112,11 +112,34 @@
           </label>
           <label>
             Voice
-            <input id="voice" value="ryan" />
+            <select id="voice">
+              <option value="ryan" data-language="English" selected>Ryan — dynamic male (English)</option>
+              <option value="aiden" data-language="English">Aiden — sunny American male (English)</option>
+              <option value="vivian" data-language="Chinese">Vivian — bright young female (Chinese)</option>
+              <option value="serena" data-language="Chinese">Serena — warm, gentle female (Chinese)</option>
+              <option value="uncle_fu" data-language="Chinese">Uncle Fu — seasoned, mellow male (Chinese)</option>
+              <option value="dylan" data-language="Chinese">Dylan — youthful Beijing male (Chinese)</option>
+              <option value="eric" data-language="Chinese">Eric — lively Chengdu male (Chinese)</option>
+              <option value="ono_anna" data-language="Japanese">Ono Anna — playful female (Japanese)</option>
+              <option value="sohee" data-language="Korean">Sohee — warm female (Korean)</option>
+              <option value="default" data-language="Auto">Default — model default</option>
+            </select>
           </label>
           <label>
-            Language (optional)
-            <input id="language" placeholder="en, zh, ..." />
+            Language
+            <select id="language">
+              <option value="Auto">Auto (detect)</option>
+              <option value="Chinese">Chinese</option>
+              <option value="English" selected>English</option>
+              <option value="Japanese">Japanese</option>
+              <option value="Korean">Korean</option>
+              <option value="German">German</option>
+              <option value="French">French</option>
+              <option value="Russian">Russian</option>
+              <option value="Portuguese">Portuguese</option>
+              <option value="Spanish">Spanish</option>
+              <option value="Italian">Italian</option>
+            </select>
           </label>
           <label>
             API key (optional)
@@ -146,7 +169,10 @@
           from the admin dashboard). With a Voxtral model loaded, synthesis
           returns the upstream error instead of audio. Streaming mode sends
           <code>"stream": true</code> and plays base64 PCM from
-          <code>speech.audio.delta</code> events as it arrives.
+          <code>speech.audio.delta</code> events as it arrives. The list mirrors
+          the engine's <code>GET /v1/audio/voices</code>; native languages are
+          preset per speaker, and <em>Auto</em> lets the model detect the
+          language.
         </p>
       </section>
 
@@ -424,7 +450,7 @@
 
         const body = { input: text };
         if (voice) body.voice = voice;
-        if (language) body.language = language;
+        if (language && language !== "Auto") body.language = language;
         if (model) body.model = model;
 
         const headers = { "Content-Type": "application/json" };
@@ -446,6 +472,13 @@
           $("speak").disabled = false;
         }
       }
+
+      // Match the language to the speaker's native language; "Auto" lets the
+      // model detect it instead.
+      $("voice").addEventListener("change", () => {
+        const option = $("voice").selectedOptions[0];
+        $("language").value = option?.dataset.language || "Auto";
+      });
 
       $("speak").addEventListener("click", synthesize);
     </script>
