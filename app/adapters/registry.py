@@ -9,6 +9,7 @@ Adding a model is two lines: implement :class:`STTBackend` /
 from __future__ import annotations
 
 from app.adapters.base import BackendError, BackendInfo
+from app.adapters.granite import GraniteCTCSTT
 from app.adapters.libra import LibraTTSAdapter
 from app.adapters.openai_audio import OpenAISpeechTTS, OpenAITranscriptionsSTT
 from app.adapters.qwen_asr import Qwen3ASRSTT
@@ -19,6 +20,7 @@ from app.adapters.voxtral import VoxtralRealtimeSTT
 STT_BACKENDS: dict[str, type[STTBackend]] = {
     "voxtral-realtime": VoxtralRealtimeSTT,
     "openai-transcriptions": OpenAITranscriptionsSTT,
+    "granite-ctc": GraniteCTCSTT,
     "qwen3-asr": Qwen3ASRSTT,
 }
 
