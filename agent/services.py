@@ -1,0 +1,199 @@
+"""Pipecat services backed by the local VoxStack gateway.
+
+* :class:`VoxStackSTTService` — VAD-segmented STT. Each speech segment is
+  posted to the gateway batch endpoint (``POST /v1/audio/transcriptions``)
+  served by the Voxtral engine.
+* :class:`VoxStackTTSService` — synthesis through the gateway TTS endpoint
+  (``POST /v1/audio/speech``) served by the Qwen3-TTS engine.
+* :class:`RawPcmSerializer` — minimal wire format for the vanilla-JS demo:
+  binary 16-bit mono PCM frames in, binary PCM frames out.
+"""
+
+from __future__ import annotations
+
+import io
+import logging
+import struct
+import wave
+from collections.abc import AsyncGenerator
+
+import httpx
+from pipecat.frames.frames import (
+    Frame,
+    InputAudioRawFrame,
+    OutputAudioRawFrame,
+    TranscriptionFrame,
+    TTSAudioRawFrame,
+)
+from pipecat.serializers.base_serializer import FrameSerializer
+from pipecat.services.stt_service import SegmentedSTTService
+from pipecat.services.tts_service import TTSService
+from pipecat.utils.time import time_now_iso8601
+
+from .config import AgentSettings
+
+logger = logging.getLogger(__name__)
+
+
+def _stereo_to_mono(frames: bytes) -> bytes:
+    """Average stereo PCM16 pairs down to mono (avoids the deprecated audioop)."""
+
+    out = bytearray(len(frames) // 2)
+    for i in range(0, len(frames) - 3, 4):
+        left, right = struct.unpack_from("<hh", frames, i)
+        struct.pack_into("<h", out, i // 2, (left + right) // 2)
+    return bytes(out)
+
+
+def decode_wav_pcm(data: bytes) -> tuple[bytes, int]:
+    """Decode a WAV container to mono PCM16 bytes and its sample rate."""
+
+    try:
+        with wave.open(io.BytesIO(data), "rb") as handle:
+            if handle.getsampwidth() != 2:
+                raise ValueError(
+                    f"expected 16-bit WAV, got {handle.getsampwidth() * 8}-bit"
+                )
+            channels = handle.getnchannels()
+            rate = handle.getframerate()
+            frames = handle.readframes(handle.getnframes())
+    except (wave.Error, EOFError) as exc:
+        raise ValueError(f"upstream did not return decodable WAV audio: {exc}") from exc
+    if channels == 2:
+        frames = _stereo_to_mono(frames)
+    elif channels != 1:
+        raise ValueError(f"unsupported WAV channel count: {channels}")
+    return frames, rate
+
+
+def _gateway_headers(settings: AgentSettings) -> dict[str, str]:
+    return (
+        {"Authorization": f"Bearer {settings.gateway_api_key}"}
+        if settings.gateway_api_key
+        else {}
+    )
+
+
+class VoxStackSTTService(SegmentedSTTService):
+    """Transcribe VAD segments through the gateway batch endpoint."""
+
+    def __init__(self, settings: AgentSettings, **kwargs) -> None:
+        super().__init__(
+            sample_rate=settings.sample_rate,
+            trailing_silence_secs=settings.stt_trailing_silence,
+            **kwargs,
+        )
+        self._agent_settings = settings
+        self._client = httpx.AsyncClient(
+            timeout=httpx.Timeout(settings.stt_timeout)
+        )
+
+    async def cleanup(self) -> None:
+        await self._client.aclose()
+        await super().cleanup()
+
+    async def run_stt(self, audio: bytes) -> AsyncGenerator[Frame | None, None]:
+        """Transcribe one WAV segment; ``audio`` arrives as a WAV container."""
+
+        settings = self._agent_settings
+        files = {"file": ("segment.wav", audio, "audio/wav")}
+        data = {"response_format": "json"}
+        if settings.stt_model:
+            data["model"] = settings.stt_model
+        if settings.stt_language:
+            data["language"] = settings.stt_language
+        try:
+            response = await self._client.post(
+                settings.stt_url,
+                headers=_gateway_headers(settings),
+                files=files,
+                data=data,
+            )
+            response.raise_for_status()
+            text = str(response.json().get("text", ""))
+        except Exception as exc:
+            logger.warning("VoxStack STT request failed: %s", exc)
+            yield None
+            return
+        if text.strip():
+            yield TranscriptionFrame(
+                text=text.strip(),
+                user_id="",
+                timestamp=time_now_iso8601(),
+            )
+        else:
+            yield None
+
+
+class VoxStackTTSService(TTSService):
+    """Synthesize speech through the gateway TTS endpoint."""
+
+    def __init__(self, settings: AgentSettings, **kwargs) -> None:
+        super().__init__(sample_rate=settings.sample_rate, **kwargs)
+        self._agent_settings = settings
+        self._client = httpx.AsyncClient(
+            timeout=httpx.Timeout(settings.tts_timeout)
+        )
+
+    async def cleanup(self) -> None:
+        await self._client.aclose()
+        await super().cleanup()
+
+    async def run_tts(self, text: str, context_id: str) -> AsyncGenerator[Frame | None, None]:
+        """Synthesize ``text``; yields one audio frame (base resamples it)."""
+
+        settings = self._agent_settings
+        body: dict[str, object] = {"input": text, "voice": settings.tts_voice}
+        if settings.tts_model:
+            body["model"] = settings.tts_model
+        if settings.tts_language:
+            body["language"] = settings.tts_language
+        try:
+            response = await self._client.post(
+                settings.tts_url,
+                headers=_gateway_headers(settings),
+                json=body,
+            )
+            response.raise_for_status()
+            pcm, rate = decode_wav_pcm(response.content)
+        except Exception as exc:
+            logger.warning("VoxStack TTS request failed: %s", exc)
+            yield None
+            return
+        # The base class resamples to the service rate when it differs.
+        yield TTSAudioRawFrame(
+            audio=pcm, sample_rate=rate, num_channels=1, context_id=context_id
+        )
+
+
+class RawPcmSerializer(FrameSerializer):
+    """Binary PCM16 mono frames in, binary PCM16 mono frames out.
+
+    Control is deliberately absent: the browser demo streams microphone audio
+    as binary messages and plays every binary message it receives.
+    """
+
+    def __init__(self, sample_rate: int = 16000, **kwargs) -> None:
+        super().__init__(
+            FrameSerializer.InputParams(
+                audio_in_sample_rate=sample_rate,
+                audio_out_sample_rate=sample_rate,
+            ),
+            **kwargs,
+        )
+
+    async def serialize(self, frame: Frame) -> str | bytes | None:
+        if isinstance(frame, OutputAudioRawFrame):
+            return bytes(frame.audio)
+        return None
+
+    async def deserialize(self, data: str | bytes) -> Frame | None:
+        if not isinstance(data, (bytes, bytearray, memoryview)):
+            return None
+        audio = bytes(data)
+        if len(audio) < 2:
+            return None
+        if len(audio) % 2:
+            audio = audio[:-1]
+        rate = self._params.audio_in_sample_rate or 16000
+        return InputAudioRawFrame(audio=audio, sample_rate=rate, num_channels=1)

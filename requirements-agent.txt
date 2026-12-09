@@ -1,0 +1,10 @@
+# Pipecat voice-agent dependencies. The STT/LLM/TTS wiring is:
+#   microphone -> gateway STT (/v1/audio/transcriptions) -> OpenAI gpt-4o ->
+#   gateway TTS (/v1/audio/speech) -> speaker.
+# Only the LLM call leaves the box (api.openai.com); audio stays on the LAN.
+pipecat-ai[openai,websocket]==1.18.0
+fastapi>=0.115,<1.0
+uvicorn[standard]>=0.30,<1.0
+httpx>=0.27,<1.0
+pydantic>=2.7,<3.0
+pydantic-settings>=2.3,<3.0

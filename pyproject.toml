@@ -1,0 +1,33 @@
+[project]
+name = "voxstack-api"
+version = "0.2.0"
+description = "FastAPI gateway for Voxtral realtime transcription and Qwen3-TTS speech synthesis via vLLM"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "fastapi>=0.115,<1.0",
+    "uvicorn[standard]>=0.30,<1.0",
+    "pydantic>=2.7,<3.0",
+    "pydantic-settings>=2.3,<3.0",
+    "websockets>=13.0,<16.0",
+    "python-multipart>=0.0.9",
+    "httpx>=0.27,<1.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "ruff>=0.6"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 88
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["E501"]
+
+[tool.setuptools]
+packages = ["app"]

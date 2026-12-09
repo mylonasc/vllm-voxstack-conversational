@@ -1,0 +1,277 @@
+services:
+  vllm:
+    build:
+      context: .
+      dockerfile: Dockerfile.vllm
+      args:
+        VLLM_BASE_IMAGE: ${VLLM_BASE_IMAGE:-vllm/vllm-omni:v0.34.0}
+    image: voxstack-vllm:local
+    # No `command:` here: the image entrypoint is supervisor/supervisor.py,
+    # which starts `vllm serve` itself.  Model and flags come from the
+    # environment below so the admin UI can restart vLLM with new arguments.
+    environment:
+      HF_TOKEN: ${HF_TOKEN:-${HUGGING_FACE_HUB_TOKEN:-}}
+      HUGGING_FACE_HUB_TOKEN: ${HUGGING_FACE_HUB_TOKEN:-}
+      HUGGINGFACE_HUB_TOKEN: ${HF_TOKEN:-${HUGGING_FACE_HUB_TOKEN:-}}
+      HF_HOME: /cache/huggingface
+      TORCH_HOME: /cache/torch
+      XDG_CACHE_HOME: /cache/xdg
+      VLLM_DISABLE_COMPILE_CACHE: "1"
+      # Supervisor / vLLM defaults (read by supervisor/supervisor.py).
+      # MODEL selects which model the container serves; MODEL_FAMILY is
+      # auto|voxtral|qwen3-tts (auto infers it from the model id).
+      # VOXTRAL_MODEL is still honoured as a legacy alias for MODEL.
+      MODEL: ${MODEL:-${VOXTRAL_MODEL:-mistralai/Voxtral-Mini-4B-Realtime-2602}}
+      MODEL_FAMILY: ${MODEL_FAMILY:-auto}
+      VLLM_PORT: "8000"
+      SUPERVISOR_PORT: "8001"
+      VLLM_MAX_MODEL_LEN: ${VLLM_MAX_MODEL_LEN:-4096}
+      VLLM_KV_CACHE_MEMORY_BYTES: ${VLLM_KV_CACHE_MEMORY_BYTES:-5368709120}
+      VLLM_GPU_MEMORY_UTILIZATION: ${VLLM_GPU_MEMORY_UTILIZATION:-0.60}
+      VLLM_COMPILATION_CONFIG: ${VLLM_COMPILATION_CONFIG:-}
+      VLLM_EXTRA_ARGS: ${VLLM_EXTRA_ARGS:-}
+      VLLM_START_TIMEOUT: ${VLLM_START_TIMEOUT:-1800}
+      VLLM_STOP_TIMEOUT: ${VLLM_STOP_TIMEOUT:-30}
+      ADMIN_RESTORE_LAST_MODEL: ${ADMIN_RESTORE_LAST_MODEL:-true}
+      ADMIN_STATE_FILE: /cache/vllm-admin/state.json
+      ADMIN_ALLOWED_MODELS: ${ADMIN_ALLOWED_MODELS:-}
+      SUPERVISOR_API_KEY: ${SUPERVISOR_API_KEY:-}
+      SUPERVISOR_LOG_LINES: ${SUPERVISOR_LOG_LINES:-800}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    ports:
+      - "8000:8000"
+    volumes:
+      - hf-cache:/cache/huggingface
+      - vllm-cache:/cache
+      # Persisted model choice, shared read-only with the gateway.
+      - vllm-admin:/cache/vllm-admin
+    ipc: host
+    # The supervisor is up immediately; /ready proxies vLLM readiness, so this
+    # stays healthy only while the engine can serve requests.
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python3",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8001/ready', timeout=5).read()",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 20
+      start_period: 5m
+    stop_grace_period: 90s
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  # Dedicated TTS engine: same unified image, serving a Qwen3-TTS CustomVoice
+  # model through the vLLM-Omni runtime while `vllm` keeps STT.  One model per
+  # process still applies; the two engines split the GPU, so keep the combined
+  # memory budgets below what is free (see TTS_* variables).
+  vllm-tts:
+    build:
+      context: .
+      dockerfile: Dockerfile.vllm
+      args:
+        VLLM_BASE_IMAGE: ${VLLM_BASE_IMAGE:-vllm/vllm-omni:v0.34.0}
+    image: voxstack-vllm:local
+    environment:
+      HF_TOKEN: ${HF_TOKEN:-${HUGGING_FACE_HUB_TOKEN:-}}
+      HUGGING_FACE_HUB_TOKEN: ${HUGGING_FACE_HUB_TOKEN:-}
+      HUGGINGFACE_HUB_TOKEN: ${HF_TOKEN:-${HUGGING_FACE_HUB_TOKEN:-}}
+      HF_HOME: /cache/huggingface
+      TORCH_HOME: /cache/torch
+      XDG_CACHE_HOME: /cache/xdg
+      VLLM_DISABLE_COMPILE_CACHE: "1"
+      MODEL: ${TTS_MODEL:-Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice}
+      MODEL_FAMILY: ${TTS_MODEL_FAMILY:-qwen3-tts}
+      VLLM_PORT: "8000"
+      SUPERVISOR_PORT: "8001"
+      VLLM_MAX_MODEL_LEN: ${TTS_MAX_MODEL_LEN:-2048}
+      VLLM_KV_CACHE_MEMORY_BYTES: ${TTS_KV_CACHE_MEMORY_BYTES:-1073741824}
+      VLLM_GPU_MEMORY_UTILIZATION: ${TTS_GPU_MEMORY_UTILIZATION:-0.18}
+      VLLM_COMPILATION_CONFIG: ${VLLM_COMPILATION_CONFIG:-}
+      VLLM_EXTRA_ARGS: ${TTS_EXTRA_ARGS:-}
+      VLLM_START_TIMEOUT: ${VLLM_START_TIMEOUT:-1800}
+      VLLM_STOP_TIMEOUT: ${VLLM_STOP_TIMEOUT:-30}
+      ADMIN_RESTORE_LAST_MODEL: ${ADMIN_RESTORE_LAST_MODEL:-true}
+      ADMIN_STATE_FILE: /cache/vllm-admin/state-tts.json
+      ADMIN_ALLOWED_MODELS: ${TTS_ADMIN_ALLOWED_MODELS:-}
+      SUPERVISOR_API_KEY: ${SUPERVISOR_API_KEY:-}
+      SUPERVISOR_LOG_LINES: ${SUPERVISOR_LOG_LINES:-800}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    ports:
+      - "8002:8000"
+    volumes:
+      - hf-cache:/cache/huggingface
+      - vllm-cache:/cache
+      - vllm-admin:/cache/vllm-admin
+    ipc: host
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python3",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8001/ready', timeout=5).read()",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 20
+      start_period: 5m
+    stop_grace_period: 90s
+    depends_on:
+      vllm:
+        condition: service_healthy
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: voxstack-api:local
+    environment:
+      APP_NAME: ${APP_NAME:-voxstack-api}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      CORS_ORIGINS: ${CORS_ORIGINS:-*}
+      SERVICE_API_KEY: ${SERVICE_API_KEY:-}
+      # Inside Compose the gateway must reach vLLM by service name. Use
+      # http://127.0.0.1:8000 only when running the gateway on the host.
+      VLLM_BASE_URL: http://vllm:8000
+      VLLM_REALTIME_PATH: ${VLLM_REALTIME_PATH:-/v1/realtime}
+      VLLM_TTS_PATH: ${VLLM_TTS_PATH:-/v1/audio/speech}
+      # Engine serving TTS. Empty means the STT engine above handles TTS too.
+      VLLM_TTS_BASE_URL: ${VLLM_TTS_BASE_URL:-http://vllm-tts:8000}
+      VLLM_API_KEY: ${VLLM_API_KEY:-}
+      MODEL: ${MODEL:-${VOXTRAL_MODEL:-mistralai/Voxtral-Mini-4B-Realtime-2602}}
+      # Read the models the supervisors last loaded so requests follow admin
+      # model switches.  The volume is mounted read-only below.
+      ADMIN_STATE_FILE: /cache/vllm-admin/state.json
+      ADMIN_STATE_FILE_TTS: /cache/vllm-admin/state-tts.json
+      UPSTREAM_CONNECT_TIMEOUT: ${UPSTREAM_CONNECT_TIMEOUT:-30}
+      UPSTREAM_PING_INTERVAL: ${UPSTREAM_PING_INTERVAL:-20}
+      UPSTREAM_PING_TIMEOUT: ${UPSTREAM_PING_TIMEOUT:-20}
+      UPSTREAM_MAX_MESSAGE_BYTES: ${UPSTREAM_MAX_MESSAGE_BYTES:-16777216}
+      MAX_SESSIONS: ${MAX_SESSIONS:-4}
+      SESSION_ACQUIRE_TIMEOUT: ${SESSION_ACQUIRE_TIMEOUT:-0.25}
+      SESSION_IDLE_TIMEOUT: ${SESSION_IDLE_TIMEOUT:-0}
+      MAX_AUDIO_SECONDS: ${MAX_AUDIO_SECONDS:-240}
+      AUDIO_CHUNK_BYTES: ${AUDIO_CHUNK_BYTES:-4096}
+      SAMPLE_RATE: ${SAMPLE_RATE:-16000}
+      MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-536870912}
+      BATCH_TIMEOUT: ${BATCH_TIMEOUT:-600}
+      TTS_TIMEOUT: ${TTS_TIMEOUT:-300}
+      FFMPEG_BIN: ${FFMPEG_BIN:-ffmpeg}
+    ports:
+      - "8100:8100"
+    volumes:
+      - vllm-admin:/cache/vllm-admin:ro
+    depends_on:
+      vllm:
+        condition: service_healthy
+      vllm-tts:
+        # Started, not healthy: the gateway serves STT while the TTS engine
+        # is still loading (or down); TTS calls fail with a clear 502 then.
+        condition: service_started
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python3",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8100/health', timeout=5).read()",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+
+  admin:
+    build:
+      context: .
+      dockerfile: Dockerfile.admin
+    image: voxstack-admin:local
+    environment:
+      APP_NAME: ${APP_NAME_ADMIN:-voxstack-admin}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      # When set, every /api/* call needs this key (X-Admin-Key or Bearer).
+      ADMIN_API_KEY: ${ADMIN_API_KEY:-}
+      # Supervisor control planes, reachable only on the Compose network.
+      SUPERVISOR_URL: http://vllm:8001
+      SUPERVISOR_TTS_URL: ${SUPERVISOR_TTS_URL:-http://vllm-tts:8001}
+      SUPERVISOR_API_KEY: ${SUPERVISOR_API_KEY:-}
+      # vLLM OpenAI servers, used for /v1/models and /metrics.
+      VLLM_URL: http://vllm:8000
+      VLLM_TTS_URL: ${VLLM_TTS_URL:-http://vllm-tts:8000}
+      VLLM_API_KEY: ${VLLM_API_KEY:-}
+      REQUEST_TIMEOUT: ${ADMIN_REQUEST_TIMEOUT:-10}
+      CONTROL_TIMEOUT: ${ADMIN_CONTROL_TIMEOUT:-90}
+      LOGS_DEFAULT_LINES: ${ADMIN_LOGS_DEFAULT_LINES:-200}
+    ports:
+      # Bind to localhost by default; set ADMIN_BIND=0.0.0.0 to expose it.
+      - "${ADMIN_BIND:-127.0.0.1}:8101:8101"
+    depends_on:
+      vllm:
+        # The supervisor answers immediately; the model keeps loading in the
+        # background and the dashboard shows its progress.
+        condition: service_started
+
+  # Voice agent (Pipecat): one pipeline per browser connection.
+  # microphone -> gateway STT (Voxtral) -> OpenAI gpt-4o -> gateway TTS
+  # (Qwen3-TTS) -> speaker. Only the LLM call leaves the box. Needs
+  # OPENAI_API_KEY; without it /ws closes immediately with 1011.
+  agent:
+    build:
+      context: .
+      dockerfile: Dockerfile.agent
+    image: voxstack-agent:local
+    environment:
+      APP_NAME: ${AGENT_APP_NAME:-voxstack-agent}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      # Gateway reached by service name inside Compose.
+      GATEWAY_BASE_URL: http://api:8100
+      GATEWAY_API_KEY: ${SERVICE_API_KEY:-}
+      STT_MODEL: ${AGENT_STT_MODEL:-}
+      STT_LANGUAGE: ${AGENT_STT_LANGUAGE:-}
+      STT_TIMEOUT: ${AGENT_STT_TIMEOUT:-120}
+      TTS_MODEL: ${AGENT_TTS_MODEL:-}
+      TTS_VOICE: ${AGENT_TTS_VOICE:-Chelsie}
+      TTS_LANGUAGE: ${AGENT_TTS_LANGUAGE:-}
+      TTS_TIMEOUT: ${AGENT_TTS_TIMEOUT:-120}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o}
+      SYSTEM_PROMPT: ${AGENT_SYSTEM_PROMPT:-}
+      SAMPLE_RATE: ${AGENT_SAMPLE_RATE:-16000}
+    ports:
+      - "8103:8103"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python3",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8103/health', timeout=5).read()",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+volumes:
+  hf-cache:
+  vllm-cache:
+  vllm-admin:

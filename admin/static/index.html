@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>VoxStack admin</title>
+    <link rel="stylesheet" href="/static/style.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="logo" aria-hidden="true">◈</span>
+        <div>
+          <h1>VoxStack admin</h1>
+          <p class="subtitle">vLLM engine &amp; model control plane</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span id="conn-pill" class="pill pill-muted" title="Admin API status">
+          connecting…
+        </span>
+        <label class="switch" title="Refresh every 5 seconds">
+          <input type="checkbox" id="auto-refresh" checked />
+          <span>Auto</span>
+        </label>
+        <button id="refresh-btn" class="btn" type="button">Refresh</button>
+        <button id="key-btn" class="btn btn-ghost" type="button">API key</button>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="card span-2" aria-labelledby="model-heading">
+        <div class="card-head">
+          <h2 id="model-heading">Active model</h2>
+          <span id="phase-pill" class="pill pill-muted">unknown</span>
+        </div>
+        <div class="active-model">
+          <div>
+            <div id="active-model-name" class="model-name">No model loaded</div>
+            <div id="active-model-meta" class="muted small">
+              Waiting for the supervisor…
+            </div>
+          </div>
+          <div class="button-row">
+            <button id="restart-btn" class="btn" type="button">Restart</button>
+            <button id="unload-btn" class="btn btn-danger" type="button">
+              Unload
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="runtime-heading">
+        <div class="card-head">
+          <h2 id="runtime-heading">Runtime</h2>
+        </div>
+        <dl class="stats">
+          <div><dt>Uptime</dt><dd id="stat-uptime">—</dd></div>
+          <div><dt>PID</dt><dd id="stat-pid">—</dd></div>
+          <div><dt>Requests running</dt><dd id="stat-running">—</dd></div>
+          <div><dt>Requests waiting</dt><dd id="stat-waiting">—</dd></div>
+          <div><dt>TTS engine</dt><dd id="stat-tts">—</dd></div>
+          <div><dt>TTFT (avg)</dt><dd id="stat-ttft">—</dd></div>
+          <div><dt>End-to-end (avg)</dt><dd id="stat-e2e">—</dd></div>
+          <div><dt>Prompt tokens</dt><dd id="stat-prompt-tokens">—</dd></div>
+          <div><dt>Generated tokens</dt><dd id="stat-gen-tokens">—</dd></div>
+        </dl>
+      </section>
+
+      <section class="card" aria-labelledby="gpu-heading">
+        <div class="card-head">
+          <h2 id="gpu-heading">GPU</h2>
+          <span id="gpu-name" class="muted small">—</span>
+        </div>
+        <div class="gauge-row">
+          <div class="gauge">
+            <div class="gauge-label">
+              <span>Memory</span><span id="gpu-mem-label">—</span>
+            </div>
+            <div class="bar"><span id="gpu-mem-bar"></span></div>
+          </div>
+          <div class="gauge">
+            <div class="gauge-label">
+              <span>KV cache</span><span id="kv-label">—</span>
+            </div>
+            <div class="bar"><span id="kv-bar"></span></div>
+          </div>
+        </div>
+        <dl class="stats stats-compact">
+          <div><dt>Utilization</dt><dd id="gpu-util">—</dd></div>
+          <div><dt>Temperature</dt><dd id="gpu-temp">—</dd></div>
+          <div><dt>WebSocket active</dt><dd id="stat-ws">—</dd></div>
+          <div><dt>Cache blocks</dt><dd id="stat-blocks">—</dd></div>
+        </dl>
+      </section>
+
+      <section class="card span-2" aria-labelledby="catalog-heading">
+        <div class="card-head">
+          <h2 id="catalog-heading">Model catalog</h2>
+          <span class="muted small">Load replaces the running model</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Model</th>
+                <th>Task</th>
+                <th>Size</th>
+                <th>Gateway</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="catalog-body">
+              <tr><td colspan="5" class="muted">Loading catalog…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card span-2" aria-labelledby="load-heading">
+        <div class="card-head">
+          <h2 id="load-heading">Load custom model</h2>
+          <span class="muted small">Any Hugging Face id served by vLLM</span>
+        </div>
+        <form id="load-form" class="form-grid">
+          <label class="span-2">
+            <span>Model id</span>
+            <input
+              id="load-model"
+              name="model"
+              type="text"
+              placeholder="mistralai/Voxtral-Mini-4B-Realtime-2602"
+              required
+            />
+          </label>
+          <label>
+            <span>Max model length</span>
+            <input id="load-max-len" name="max_model_len" type="number" min="128" />
+          </label>
+          <label>
+            <span>KV cache bytes</span>
+            <input id="load-kv" name="kv_cache_memory_bytes" type="number" min="0" />
+          </label>
+          <label>
+            <span>GPU memory utilization (0–1)</span>
+            <input
+              id="load-gpu-util"
+              name="gpu_memory_utilization"
+              type="number"
+              step="0.01"
+              min="0.05"
+              max="1"
+            />
+          </label>
+          <label>
+            <span>Extra vLLM args</span>
+            <input
+              id="load-extra"
+              name="extra_args"
+              type="text"
+              placeholder="--enforce-eager"
+            />
+          </label>
+          <label>
+            <span>Model family</span>
+            <select id="load-family" name="model_family">
+              <option value="auto" selected>auto (from model id)</option>
+              <option value="voxtral">voxtral (STT)</option>
+              <option value="qwen3-tts">qwen3-tts (TTS via Omni)</option>
+            </select>
+          </label>
+          <label>
+            <span>Engine</span>
+            <select id="load-engine" name="engine">
+              <option value="stt" selected>STT engine (:8000)</option>
+              <option value="tts">TTS engine (:8002)</option>
+            </select>
+          </label>
+          <div class="span-2 button-row">
+            <button class="btn btn-primary" type="submit">Load model</button>
+            <span class="muted small">
+              The current process stops before the new one starts.
+              Qwen3-TTS loads replace the STT engine and vice versa.
+            </span>
+          </div>
+        </form>
+        <p id="load-message" class="message hidden" role="status"></p>
+      </section>
+
+      <section class="card span-2" aria-labelledby="logs-heading">
+        <div class="card-head">
+          <h2 id="logs-heading">vLLM log</h2>
+          <span id="logs-state" class="muted small">live</span>
+          <label class="inline-field">
+            <span class="muted small">Engine</span>
+            <select id="log-engine">
+              <option value="stt" selected>STT (:8000)</option>
+              <option value="tts">TTS (:8002)</option>
+            </select>
+          </label>
+          <label class="inline-field">
+            <span class="muted small">Lines</span>
+            <input id="log-lines" type="number" min="20" max="2000" value="200" />
+          </label>
+        </div>
+        <pre id="logs" class="logs">Loading…</pre>
+      </section>
+    </main>
+
+    <div id="key-modal" class="modal hidden" role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <h2>Admin API key</h2>
+        <p class="muted small">
+          Required when <code>ADMIN_API_KEY</code> is configured. The key is kept
+          in this browser tab only.
+        </p>
+        <input id="key-input" type="password" placeholder="admin key" />
+        <div class="button-row">
+          <button id="key-save" class="btn btn-primary" type="button">Save</button>
+          <button id="key-clear" class="btn btn-ghost" type="button">Clear</button>
+          <button id="key-close" class="btn btn-ghost" type="button">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="toast" class="toast hidden" role="status"></div>
+
+    <script src="/static/app.js"></script>
+  </body>
+</html>

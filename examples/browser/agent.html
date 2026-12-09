@@ -1,0 +1,556 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>VoxStack voice agent demo</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #101218;
+        --panel: #181b24;
+        --border: #2a2f3d;
+        --text: #e7e9ee;
+        --muted: #9aa3b5;
+        --accent: #6ea8fe;
+        --live: #41d18f;
+        --busy: #e8b93e;
+        --error: #ff7a7a;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: radial-gradient(circle at 20% 0%, #1b2130, var(--bg) 55%);
+        color: var(--text);
+        font: 15px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      }
+      main {
+        width: min(1100px, calc(100% - 32px));
+        margin: 0 auto;
+        padding: 40px 0 64px;
+      }
+      h1 { font-size: 28px; margin: 0 0 6px; }
+      h3 { margin: 0 0 10px; font-size: 15px; }
+      .lede { color: var(--muted); margin: 0 0 24px; }
+      .lede a { color: var(--accent); }
+      .lede code, .note code { font-size: 13px; }
+      .panel {
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        padding: 18px;
+        margin-bottom: 18px;
+      }
+      .controls {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+        gap: 14px;
+      }
+      label { display: grid; gap: 6px; color: var(--muted); font-size: 13px; }
+      input {
+        width: 100%;
+        padding: 9px 10px;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        background: #0f1219;
+        color: var(--text);
+        font: inherit;
+      }
+      .actions {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin-top: 16px;
+        flex-wrap: wrap;
+      }
+      button {
+        border: 0;
+        border-radius: 8px;
+        padding: 10px 16px;
+        font: inherit;
+        font-weight: 600;
+        background: var(--accent);
+        color: #08101f;
+        cursor: pointer;
+      }
+      button.secondary {
+        background: transparent;
+        color: var(--text);
+        border: 1px solid var(--border);
+      }
+      button:disabled { opacity: 0.45; cursor: not-allowed; }
+      .status {
+        padding: 4px 10px;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        color: var(--muted);
+        font-size: 13px;
+      }
+      .status.live { color: var(--live); border-color: #1f5a40; }
+      .status.error { color: var(--error); border-color: #6a2b2b; }
+      .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+      @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+      /* Pipeline diagram */
+      .pipeline {
+        display: flex;
+        align-items: stretch;
+        gap: 0;
+        overflow-x: auto;
+        padding: 4px 0;
+      }
+      .stage {
+        flex: 1 1 0;
+        min-width: 110px;
+        text-align: center;
+        padding: 10px 6px;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        background: #0f1219;
+        transition: border-color 0.2s, box-shadow 0.2s;
+      }
+      .stage + .arrow { align-self: center; color: var(--muted); padding: 0 4px; }
+      .stage .name { font-weight: 600; font-size: 13px; }
+      .stage .state { font-size: 12px; color: var(--muted); min-height: 18px; }
+      .stage .detail {
+        font-size: 11px; color: var(--muted); min-height: 16px;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      }
+      .stage.active { border-color: var(--live); box-shadow: 0 0 12px #41d18f44; }
+      .stage.active .state { color: var(--live); }
+      .stage.working { border-color: var(--busy); box-shadow: 0 0 12px #e8b93e44; }
+      .stage.working .state { color: var(--busy); }
+      /* Transcript */
+      .turns {
+        list-style: none; margin: 0; padding: 0;
+        display: flex; flex-direction: column; gap: 10px;
+        max-height: 320px; overflow-y: auto;
+      }
+      .turn {
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 8px 12px;
+        background: #0f1219;
+      }
+      .turn .who { font-size: 12px; color: var(--muted); margin-bottom: 2px; }
+      .turn.user { border-left: 3px solid var(--accent); }
+      .turn.bot { border-left: 3px solid var(--live); }
+      .turn.pending { opacity: 0.75; }
+      .turn.error { border-left: 3px solid var(--error); }
+      .events {
+        margin: 8px 0 0; padding-left: 20px;
+        color: var(--muted); font-size: 12px;
+        max-height: 120px; overflow: auto;
+      }
+      .note { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
+      .note a { color: var(--accent); }
+      .orb {
+        width: 56px; height: 56px; border-radius: 50%;
+        margin: 6px auto 2px;
+        background: radial-gradient(circle at 35% 35%, #2c3a55, #141a28 70%);
+        border: 1px solid var(--border);
+        transition: box-shadow 0.2s, transform 0.2s;
+      }
+      .orb.talking { box-shadow: 0 0 24px #41d18f88; transform: scale(1.05); }
+      .orb.listening { box-shadow: 0 0 24px #6ea8fe66; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>VoxStack voice agent demo</h1>
+      <p class="lede">
+        Talks to the Pipecat agent at <code>/ws</code> (16 kHz PCM in/out) and
+        watches the pipeline on <code>/events</code>: microphone audio goes to
+        the Voxtral STT engine, GPT-4o replies, and the Qwen3-TTS engine speaks.
+        For plain transcription see the
+        <a href="/index.html">realtime demo</a>; for one-shot synthesis the
+        <a href="/tts.html">TTS demo</a>.
+      </p>
+
+      <section class="panel">
+        <div class="controls">
+          <label>
+            Agent URL
+            <input id="url" value="http://localhost:8103" />
+          </label>
+        </div>
+        <div class="actions">
+          <button id="start">Talk</button>
+          <button id="stop" class="secondary" disabled>Hang up</button>
+          <span id="status" class="status">Idle</span>
+          <div class="orb" id="orb"></div>
+        </div>
+        <p class="note">
+          One browser tab at a time: the agent serves a single client per
+          process. Grant microphone access, press Talk, and speak. The bot
+          greets you first.
+        </p>
+      </section>
+
+      <section class="panel" aria-label="Pipeline">
+        <h3>Pipeline</h3>
+        <div class="pipeline" id="pipeline">
+          <div class="stage" id="st-mic">
+            <div class="name">Mic</div><div class="state">idle</div>
+            <div class="detail" id="st-mic-detail"></div>
+          </div><span class="arrow">→</span>
+          <div class="stage" id="st-vad">
+            <div class="name">VAD</div><div class="state">idle</div>
+            <div class="detail"></div>
+          </div><span class="arrow">→</span>
+          <div class="stage" id="st-stt">
+            <div class="name">STT · Voxtral</div><div class="state">idle</div>
+            <div class="detail"></div>
+          </div><span class="arrow">→</span>
+          <div class="stage" id="st-llm">
+            <div class="name">LLM · gpt-4o</div><div class="state">idle</div>
+            <div class="detail"></div>
+          </div><span class="arrow">→</span>
+          <div class="stage" id="st-tts">
+            <div class="name">TTS · Qwen</div><div class="state">idle</div>
+            <div class="detail"></div>
+          </div><span class="arrow">→</span>
+          <div class="stage" id="st-out">
+            <div class="name">Speaker</div><div class="state">idle</div>
+            <div class="detail"></div>
+          </div>
+        </div>
+      </section>
+
+      <div class="grid">
+        <section class="panel">
+          <h3>Conversation</h3>
+          <ul class="turns" id="turns">
+            <li class="turn pending"><div class="who">—</div>Press Talk and speak.</li>
+          </ul>
+        </section>
+        <section class="panel">
+          <h3>Frame events</h3>
+          <ul class="events" id="events">
+            <li>Pipeline events appear here as they happen.</li>
+          </ul>
+        </section>
+      </div>
+    </main>
+
+    <script>
+      const $ = (id) => document.getElementById(id);
+      const SAMPLE_RATE = 16000;
+
+      let socket = null;
+      let eventSource = null;
+      let audioContext = null;
+      let mediaStream = null;
+      let sourceNode = null;
+      let processorNode = null;
+      let playCursor = 0;
+      let stopping = false;
+      let sessionId = null;
+
+      const stageState = {};
+      let userBubble = null;
+      let botBubble = null;
+      let botText = "";
+
+      /* ---------- helpers ---------- */
+      function setStatus(text, kind) {
+        const el = $("status");
+        el.textContent = text;
+        el.className = "status" + (kind ? " " + kind : "");
+      }
+
+      function setOrb(mode) {
+        $("orb").className = "orb" + (mode ? " " + mode : "");
+      }
+
+      function pushEvent(text) {
+        const item = document.createElement("li");
+        const time = new Date().toLocaleTimeString();
+        item.textContent = `${time} ${text}`;
+        $("events").prepend(item);
+        while ($("events").children.length > 60) {
+          $("events").lastElementChild.remove();
+        }
+      }
+
+      function setStage(id, mode, label, detail) {
+        const node = $(id);
+        if (!node) return;
+        node.className = "stage" + (mode ? " " + mode : "");
+        node.querySelector(".state").textContent = label || "idle";
+        if (detail !== undefined) node.querySelector(".detail").textContent = detail;
+        stageState[id] = label;
+      }
+
+      function resetStages() {
+        for (const id of ["st-mic", "st-vad", "st-stt", "st-llm", "st-tts", "st-out"]) {
+          setStage(id, "", "idle", "");
+        }
+      }
+
+      function escapeHtml(text) {
+        return text
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;");
+      }
+
+      function addTurn(who, pending) {
+        const item = document.createElement("li");
+        item.className = `turn ${who}${pending ? " pending" : ""}`;
+        item.innerHTML = `<div class="who">${who === "user" ? "You" : "Agent"}</div><div class="text">${pending ? "…" : ""}</div>`;
+        const list = $("turns");
+        const placeholder = list.querySelector(".turn.pending");
+        if (placeholder && placeholder.textContent.includes("Press Talk")) {
+          list.textContent = "";
+        }
+        list.append(item);
+        list.scrollTop = list.scrollHeight;
+        return item.querySelector(".text");
+      }
+
+      function setTurnText(node, text, done) {
+        if (!node) return;
+        node.innerHTML = escapeHtml(text) || "…";
+        node.parentElement.classList.toggle("pending", !done);
+        $("turns").scrollTop = $("turns").scrollHeight;
+      }
+
+      /* ---------- pipeline events (SSE) ---------- */
+      function handlePipelineEvent(event) {
+        const detail = event.bytes != null ? `${(event.bytes / 1024).toFixed(1)} KiB` : undefined;
+        switch (event.type) {
+          case "connected":
+            pushEvent(`events connected (session ${event.session.slice(0, 8)}…)`);
+            break;
+          case "user_started":
+            setStage("st-vad", "active", "listening");
+            setOrb("listening");
+            userBubble = addTurn("user", true);
+            pushEvent("user started speaking");
+            break;
+          case "partial":
+            setTurnText(userBubble, event.text, false);
+            break;
+          case "user_stopped":
+            setStage("st-vad", "", "idle");
+            setStage("st-stt", "working", "transcribing");
+            pushEvent("user stopped speaking → transcribing");
+            break;
+          case "transcript":
+            setStage("st-stt", "", "idle");
+            setStage("st-llm", "working", "thinking");
+            setTurnText(userBubble, event.text, true);
+            userBubble = null;
+            botBubble = null;
+            botText = "";
+            pushEvent(`transcript: ${event.text}`);
+            break;
+          case "llm_start":
+            setStage("st-llm", "working", "thinking");
+            break;
+          case "token":
+            setStage("st-llm", "working", "generating");
+            if (!botBubble) botBubble = addTurn("bot", true);
+            botText += event.text;
+            setTurnText(botBubble, botText, false);
+            break;
+          case "llm_end":
+            setStage("st-tts", "working", "synthesizing");
+            pushEvent("LLM turn done → synthesizing");
+            break;
+          case "audio":
+            setStage("st-tts", "working", "streaming", detail);
+            break;
+          case "bot_started":
+            setStage("st-tts", "", "idle", "");
+            setStage("st-llm", "", "idle");
+            setStage("st-out", "active", "speaking");
+            setOrb("talking");
+            pushEvent("bot started speaking");
+            break;
+          case "bot_stopped":
+            setStage("st-out", "", "idle");
+            setOrb("");
+            if (botBubble) setTurnText(botBubble, botText, true);
+            botBubble = null;
+            pushEvent("bot stopped speaking");
+            break;
+          case "error":
+            pushEvent(`pipeline error: ${event.message}`);
+            setStatus("Pipeline error", "error");
+            break;
+          default:
+            break;
+        }
+      }
+
+      function connectEvents(base, session) {
+        if (eventSource) eventSource.close();
+        eventSource = new EventSource(`${base}/events?session=${encodeURIComponent(session)}`);
+        eventSource.onmessage = (message) => {
+          try {
+            handlePipelineEvent(JSON.parse(message.data));
+          } catch (error) {
+            console.warn("bad event", error);
+          }
+        };
+        eventSource.onerror = () => {
+          pushEvent("events stream closed");
+        };
+      }
+
+      /* ---------- audio ---------- */
+      function downsample(buffer, inputRate, outputRate) {
+        if (outputRate === inputRate) return buffer;
+        const ratio = inputRate / outputRate;
+        const length = Math.round(buffer.length / ratio);
+        const result = new Float32Array(length);
+        for (let i = 0; i < length; i += 1) {
+          const start = Math.floor(i * ratio);
+          const end = Math.min(Math.floor((i + 1) * ratio), buffer.length);
+          let sum = 0;
+          for (let j = start; j < end; j += 1) sum += buffer[j];
+          result[i] = sum / Math.max(1, end - start);
+        }
+        return result;
+      }
+
+      function floatToPcm16(float32) {
+        const pcm = new Int16Array(float32.length);
+        for (let i = 0; i < float32.length; i += 1) {
+          const sample = Math.max(-1, Math.min(1, float32[i]));
+          pcm[i] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
+        }
+        return pcm;
+      }
+
+      function playPcm16(pcm) {
+        const samples = new Int16Array(pcm.buffer, pcm.byteOffset, pcm.byteLength / 2);
+        const floats = new Float32Array(samples.length);
+        for (let i = 0; i < samples.length; i += 1) {
+          floats[i] = samples[i] / (samples[i] < 0 ? 0x8000 : 0x7fff);
+        }
+        const buffer = audioContext.createBuffer(1, floats.length, SAMPLE_RATE);
+        buffer.getChannelData(0).set(floats);
+        const source = audioContext.createBufferSource();
+        source.buffer = buffer;
+        source.connect(audioContext.destination);
+        const now = Math.max(audioContext.currentTime, playCursor);
+        source.start(now);
+        playCursor = now + buffer.duration;
+      }
+
+      /* ---------- session ---------- */
+      async function start() {
+        stop(true);
+        resetStages();
+        $("turns").textContent = "";
+        $("events").textContent = "";
+        botBubble = null;
+        userBubble = null;
+        botText = "";
+        stopping = false;
+
+        const base = $("url").value.trim().replace(/\/+$/, "");
+        sessionId = crypto.randomUUID();
+        const wsUrl =
+          (base.startsWith("https") ? "wss" : "ws") +
+          base.replace(/^https?/, "") +
+          `/ws?session=${encodeURIComponent(sessionId)}`;
+
+        setStatus("Requesting microphone");
+        try {
+          mediaStream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              channelCount: 1,
+              echoCancellation: true,
+              noiseSuppression: true,
+            },
+          });
+        } catch (error) {
+          setStatus("Microphone unavailable", "error");
+          pushEvent(error.message || String(error));
+          return;
+        }
+
+        connectEvents(base, sessionId);
+        setStatus("Connecting");
+        socket = new WebSocket(wsUrl);
+        socket.binaryType = "arraybuffer";
+
+        socket.onopen = () => {
+          setStatus("Live", "live");
+          setStage("st-mic", "active", "live");
+          pushEvent("connected: " + wsUrl);
+          playCursor = 0;
+          audioContext = new AudioContext({ sampleRate: SAMPLE_RATE });
+          sourceNode = audioContext.createMediaStreamSource(mediaStream);
+          processorNode = audioContext.createScriptProcessor(4096, 1, 1);
+          processorNode.onaudioprocess = (event) => {
+            if (!socket || socket.readyState !== WebSocket.OPEN || stopping) return;
+            const input = event.inputBuffer.getChannelData(0);
+            const downsampled = downsample(input, audioContext.sampleRate, SAMPLE_RATE);
+            socket.send(floatToPcm16(downsampled).buffer);
+          };
+          sourceNode.connect(processorNode);
+          processorNode.connect(audioContext.destination);
+          $("start").disabled = true;
+          $("stop").disabled = false;
+        };
+
+        socket.onmessage = (message) => {
+          if (typeof message.data === "string") return;
+          playPcm16(new Uint8Array(message.data));
+        };
+
+        socket.onerror = () => {
+          setStatus("Connection error", "error");
+          pushEvent("websocket error (is the agent up? does it have OPENAI_API_KEY?)");
+        };
+
+        socket.onclose = (event) => {
+          pushEvent(`closed ${event.code}${event.reason ? ": " + event.reason : ""}`);
+          setStage("st-mic", "", "idle");
+          cleanup();
+          setStatus(event.code === 1000 ? "Idle" : "Disconnected", event.code === 1000 ? "" : "error");
+        };
+      }
+
+      function stop(silent) {
+        stopping = true;
+        if (eventSource) {
+          eventSource.close();
+          eventSource = null;
+        }
+        setStatus("Hanging up");
+        if (socket && socket.readyState === WebSocket.OPEN) {
+          socket.close(1000, "bye");
+        } else {
+          cleanup();
+          if (!silent) setStatus("Idle");
+        }
+      }
+
+      function cleanup() {
+        if (processorNode) processorNode.disconnect();
+        if (sourceNode) sourceNode.disconnect();
+        if (mediaStream) mediaStream.getTracks().forEach((track) => track.stop());
+        if (audioContext) audioContext.close();
+        processorNode = null;
+        sourceNode = null;
+        mediaStream = null;
+        audioContext = null;
+        socket = null;
+        stopping = false;
+        setOrb("");
+        resetStages();
+        $("start").disabled = false;
+        $("stop").disabled = true;
+      }
+
+      $("start").addEventListener("click", start);
+      $("stop").addEventListener("click", () => stop(false));
+    </script>
+  </body>
+</html>

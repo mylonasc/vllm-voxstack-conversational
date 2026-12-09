@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>VoxStack speech demo</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #101218;
+        --panel: #181b24;
+        --border: #2a2f3d;
+        --text: #e7e9ee;
+        --muted: #9aa3b5;
+        --accent: #6ea8fe;
+        --live: #41d18f;
+        --error: #ff7a7a;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: radial-gradient(circle at 20% 0%, #1b2130, var(--bg) 55%);
+        color: var(--text);
+        font: 15px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      }
+      main {
+        width: min(960px, calc(100% - 32px));
+        margin: 0 auto;
+        padding: 40px 0 64px;
+      }
+      h1 { font-size: 28px; margin: 0 0 6px; }
+      .lede { color: var(--muted); margin: 0 0 24px; }
+      .panel {
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        padding: 18px;
+        margin-bottom: 18px;
+      }
+      .controls {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+        gap: 14px;
+      }
+      label { display: grid; gap: 6px; color: var(--muted); font-size: 13px; }
+      input, select {
+        width: 100%;
+        padding: 9px 10px;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        background: #0f1219;
+        color: var(--text);
+        font: inherit;
+      }
+      .actions {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin-top: 16px;
+        flex-wrap: wrap;
+      }
+      button {
+        border: 0;
+        border-radius: 8px;
+        padding: 10px 16px;
+        font: inherit;
+        font-weight: 600;
+        background: var(--accent);
+        color: #08101f;
+        cursor: pointer;
+      }
+      button.secondary {
+        background: transparent;
+        color: var(--text);
+        border: 1px solid var(--border);
+      }
+      button:disabled { opacity: 0.45; cursor: not-allowed; }
+      .status {
+        padding: 4px 10px;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        color: var(--muted);
+        font-size: 13px;
+      }
+      .status.live { color: var(--live); border-color: #1f5a40; }
+      .status.error { color: var(--error); border-color: #6a2b2b; }
+      .transcript {
+        min-height: 180px;
+        white-space: pre-wrap;
+        font-size: 17px;
+        line-height: 1.7;
+      }
+      .partial { color: var(--muted); }
+      .placeholder { color: var(--muted); }
+      .events {
+        margin: 0;
+        padding-left: 20px;
+        color: var(--muted);
+        font-size: 13px;
+        max-height: 180px;
+        overflow: auto;
+      }
+      .note { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
+      .grid { display: grid; grid-template-columns: 2fr 1fr; gap: 18px; }
+      @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>VoxStack speech demo</h1>
+      <p class="lede">
+        Captures microphone audio, downsamples it to 16 kHz PCM16 and streams it
+        to <code>/v1/stream</code>. For text-to-speech, see the
+        <a href="/tts.html" style="color: var(--accent)">TTS demo</a>.
+      </p>
+
+      <section class="panel">
+        <div class="controls">
+          <label>
+            Gateway URL
+            <input id="url" value="http://localhost:8100" />
+          </label>
+          <label>
+            Model
+            <input id="model" value="mistralai/Voxtral-Mini-4B-Realtime-2602" />
+          </label>
+          <label>
+            API key (optional)
+            <input id="apiKey" type="password" placeholder="SERVICE_API_KEY" />
+          </label>
+          <label>
+            Language (optional)
+            <input id="language" placeholder="en, fr, de, ..." />
+          </label>
+        </div>
+        <div class="actions">
+          <button id="start">Start</button>
+          <button id="stop" class="secondary" disabled>Stop</button>
+          <span id="status" class="status">Idle</span>
+        </div>
+        <p class="note">
+          Microphone access requires <code>localhost</code> or HTTPS. The API key
+          is sent with the OpenAI browser subprotocol
+          <code>openai-insecure-api-key.&lt;key&gt;</code>.
+        </p>
+      </section>
+
+      <div class="grid">
+        <section class="panel">
+          <div class="transcript" id="transcript">
+            <span class="placeholder">Press Start and speak.</span>
+          </div>
+        </section>
+        <section class="panel">
+          <h3 style="margin-top: 0">Events</h3>
+          <ul class="events" id="events"></ul>
+        </section>
+      </div>
+    </main>
+
+    <script>
+      const TARGET_RATE = 16000;
+      const $ = (id) => document.getElementById(id);
+
+      let socket = null;
+      let audioContext = null;
+      let mediaStream = null;
+      let sourceNode = null;
+      let processorNode = null;
+      let stopping = false;
+      let finalText = "";
+      let partialText = "";
+
+      function buildUrl(base, model, language) {
+        const url = new URL(base);
+        url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+        url.pathname = "/v1/stream";
+        url.search = "";
+        url.searchParams.set("model", model);
+        if (language) url.searchParams.set("language", language);
+        return url.toString();
+      }
+
+      function setStatus(text, kind) {
+        const el = $("status");
+        el.textContent = text;
+        el.className = "status" + (kind ? " " + kind : "");
+      }
+
+      function pushEvent(text) {
+        const item = document.createElement("li");
+        item.textContent = text;
+        $("events").prepend(item);
+        while ($("events").children.length > 30) {
+          $("events").lastElementChild.remove();
+        }
+      }
+
+      function render() {
+        $("transcript").innerHTML =
+          escapeHtml(finalText) +
+          (partialText
+            ? `<span class="partial">${escapeHtml(partialText)}</span>`
+            : "") ||
+          '<span class="placeholder">Press Start and speak.</span>';
+      }
+
+      function escapeHtml(text) {
+        return text
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;");
+      }
+
+      function downsample(buffer, inputRate, outputRate) {
+        if (outputRate === inputRate) return buffer;
+        const ratio = inputRate / outputRate;
+        const length = Math.round(buffer.length / ratio);
+        const result = new Float32Array(length);
+        for (let i = 0; i < length; i += 1) {
+          const start = Math.floor(i * ratio);
+          const end = Math.min(Math.floor((i + 1) * ratio), buffer.length);
+          let sum = 0;
+          for (let j = start; j < end; j += 1) sum += buffer[j];
+          result[i] = sum / Math.max(1, end - start);
+        }
+        return result;
+      }
+
+      function floatToPcm16(float32) {
+        const pcm = new Int16Array(float32.length);
+        for (let i = 0; i < float32.length; i += 1) {
+          const sample = Math.max(-1, Math.min(1, float32[i]));
+          pcm[i] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
+        }
+        return pcm;
+      }
+
+      async function start() {
+        stop(true);
+        finalText = "";
+        partialText = "";
+        stopping = false;
+        render();
+        $("events").textContent = "";
+
+        const base = $("url").value.trim();
+        const model = $("model").value.trim();
+        const apiKey = $("apiKey").value.trim();
+        const language = $("language").value.trim();
+
+        setStatus("Requesting microphone");
+        try {
+          mediaStream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              channelCount: 1,
+              echoCancellation: true,
+              noiseSuppression: true,
+            },
+          });
+        } catch (error) {
+          setStatus("Microphone unavailable", "error");
+          pushEvent(error.message || String(error));
+          return;
+        }
+
+        const protocols = apiKey
+          ? ["openai-insecure-api-key." + apiKey]
+          : undefined;
+        const wsUrl = buildUrl(base, model, language);
+        setStatus("Connecting");
+
+        socket = new WebSocket(wsUrl, protocols);
+
+        socket.onopen = () => {
+          setStatus("Live", "live");
+          pushEvent("connected: " + wsUrl);
+
+          audioContext = new AudioContext();
+          sourceNode = audioContext.createMediaStreamSource(mediaStream);
+          processorNode = audioContext.createScriptProcessor(4096, 1, 1);
+
+          processorNode.onaudioprocess = (event) => {
+            if (!socket || socket.readyState !== WebSocket.OPEN || stopping) {
+              return;
+            }
+            const input = event.inputBuffer.getChannelData(0);
+            const downsampled = downsample(
+              input,
+              audioContext.sampleRate,
+              TARGET_RATE,
+            );
+            socket.send(floatToPcm16(downsampled).buffer);
+          };
+
+          sourceNode.connect(processorNode);
+          processorNode.connect(audioContext.destination);
+
+          $("start").disabled = true;
+          $("stop").disabled = false;
+        };
+
+        socket.onmessage = (message) => {
+          let event;
+          try {
+            event = JSON.parse(message.data);
+          } catch {
+            pushEvent("non-json: " + message.data);
+            return;
+          }
+
+          if (event.type === "session.created") {
+            pushEvent(
+              `session ${event.id} · ${event.sample_rate} Hz · ` +
+                `${event.max_audio_seconds ?? "no"}s limit`,
+            );
+          } else if (event.type === "transcription.delta") {
+            partialText += event.delta || "";
+            render();
+          } else if (event.type === "transcription.done") {
+            finalText += (event.text || partialText) + "\n";
+            partialText = "";
+            render();
+            pushEvent("transcription.done");
+            if (stopping) closeSocket();
+          } else if (event.type === "error") {
+            pushEvent("error: " + event.error);
+            setStatus("Error", "error");
+          } else if (event.type === "pong") {
+            pushEvent("pong");
+          } else if (event.type) {
+            pushEvent(event.type);
+          }
+        };
+
+        socket.onerror = () => {
+          setStatus("Connection error", "error");
+          pushEvent("websocket error");
+        };
+
+        socket.onclose = (event) => {
+          pushEvent(`closed ${event.code}${event.reason ? ": " + event.reason : ""}`);
+          cleanup();
+          setStatus("Idle");
+        };
+      }
+
+      function stop(silent) {
+        if (!socket || socket.readyState !== WebSocket.OPEN) {
+          cleanup();
+          return;
+        }
+        stopping = true;
+        setStatus("Finishing");
+        socket.send(JSON.stringify({ type: "input_audio_buffer.commit", final: true }));
+        if (!silent) pushEvent("sent final commit");
+        // Fallback: if the server never sends done, close after 30 seconds.
+        setTimeout(() => {
+          if (stopping) closeSocket();
+        }, 30000);
+      }
+
+      function closeSocket() {
+        if (socket) {
+          try {
+            socket.close(1000, "done");
+          } catch {
+            /* ignore */
+          }
+        }
+      }
+
+      function cleanup() {
+        if (processorNode) processorNode.disconnect();
+        if (sourceNode) sourceNode.disconnect();
+        if (mediaStream) mediaStream.getTracks().forEach((track) => track.stop());
+        if (audioContext) audioContext.close();
+        processorNode = null;
+        sourceNode = null;
+        mediaStream = null;
+        audioContext = null;
+        socket = null;
+        stopping = false;
+        $("start").disabled = false;
+        $("stop").disabled = true;
+      }
+
+      $("start").addEventListener("click", start);
+      $("stop").addEventListener("click", () => stop(false));
+    </script>
+  </body>
+</html>

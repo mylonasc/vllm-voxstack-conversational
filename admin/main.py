@@ -1,0 +1,398 @@
+"""FastAPI admin service for the VoxStack multi-model gateway.
+
+Run with::
+
+    uvicorn admin.main:app --host 0.0.0.0 --port 8101
+
+Public surface:
+
+* ``GET  /``                     static dashboard
+* ``GET  /health``               liveness
+* ``GET  /api/info``             service metadata (no auth)
+* ``GET  /api/status``           supervisor state + vLLM models/metrics
+* ``GET  /api/logs``             tail of the vLLM process log
+* ``GET  /api/catalog``          curated multi-model catalog
+* ``POST /api/models/load``      load a model through the supervisor
+* ``POST /api/models/unload``    stop vLLM and free the GPU
+* ``POST /api/models/restart``   restart vLLM with its current arguments
+
+All ``/api/*`` routes except ``/api/info`` require ``ADMIN_API_KEY`` when it is
+configured.
+"""
+
+from __future__ import annotations
+
+import logging
+import secrets
+import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Annotated, Any
+
+import httpx
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from . import __version__
+from .catalog import catalog
+from .config import AdminSettings, get_settings
+from .metrics import summarize_metrics
+
+logger = logging.getLogger(__name__)
+
+STATIC_DIR = Path(__file__).parent / "static"
+
+
+def _configure_logging(settings: AdminSettings) -> None:
+    logging.basicConfig(
+        level=getattr(logging, settings.log_level, logging.INFO),
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+
+
+def _json_or_none(response: httpx.Response) -> Any:
+    try:
+        return response.json()
+    except ValueError:
+        return None
+
+
+def _detail(response: httpx.Response) -> str:
+    payload = _json_or_none(response)
+    if isinstance(payload, dict) and payload.get("detail"):
+        return str(payload["detail"])
+    text = response.text.strip()
+    return text[:500] if text else response.reason_phrase
+
+
+async def _get(
+    client: httpx.AsyncClient,
+    url: str,
+    *,
+    headers: dict[str, str],
+    timeout: float,
+) -> tuple[httpx.Response | None, str | None]:
+    try:
+        return await client.get(url, headers=headers, timeout=timeout), None
+    except httpx.HTTPError as exc:
+        return None, f"{type(exc).__name__}: {exc}"
+
+
+def create_app(settings: AdminSettings | None = None) -> FastAPI:
+    """Build the admin application (settings can be supplied by tests)."""
+
+    settings = settings or get_settings()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        _configure_logging(settings)
+        app.state.settings = settings
+        app.state.http_client = httpx.AsyncClient(
+            timeout=httpx.Timeout(settings.request_timeout)
+        )
+        app.state.started_at = time.time()
+        logger.info(
+            "Starting %s v%s (supervisor=%s, vllm=%s, auth=%s)",
+            settings.app_name,
+            __version__,
+            settings.supervisor_url,
+            settings.vllm_url,
+            "on" if settings.admin_api_key else "off",
+        )
+        try:
+            yield
+        finally:
+            await app.state.http_client.aclose()
+            logger.info("Stopped %s", settings.app_name)
+
+    app = FastAPI(
+        title="VoxStack Admin",
+        description=(
+            "Dashboard and control plane for the VoxStack speech gateway and "
+            "the vLLM process it depends on."
+        ),
+        version=__version__,
+        lifespan=lifespan,
+    )
+    app.state.settings = settings
+
+    async def require_admin(request: Request) -> None:
+        expected = request.app.state.settings.admin_api_key
+        if not expected:
+            return
+        supplied = request.headers.get("x-admin-key")
+        if not supplied:
+            scheme, _, token = request.headers.get("authorization", "").partition(" ")
+            if scheme.lower() == "bearer":
+                supplied = token.strip()
+        if supplied and secrets.compare_digest(supplied, expected):
+            return
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or missing admin API key",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    # ------------------------------------------------------------------
+    # Metadata / health
+    # ------------------------------------------------------------------
+    @app.get("/health")
+    async def health(request: Request) -> dict[str, object]:
+        return {
+            "status": "ok",
+            "service": request.app.state.settings.app_name,
+            "version": __version__,
+            "uptime_seconds": round(time.time() - request.app.state.started_at, 1),
+        }
+
+    @app.get("/api/info", include_in_schema=False)
+    async def info(request: Request) -> dict[str, object]:
+        current: AdminSettings = request.app.state.settings
+        return {
+            "service": current.app_name,
+            "version": __version__,
+            "auth_required": bool(current.admin_api_key),
+        }
+
+    # ------------------------------------------------------------------
+    # Status / metrics
+    # ------------------------------------------------------------------
+    async def _collect_engine(
+        client: httpx.AsyncClient,
+        current: AdminSettings,
+        supervisor_url: str,
+        vllm_url: str,
+    ) -> tuple[dict[str, Any], dict[str, Any], str | None]:
+        supervisor_response, supervisor_error = await _get(
+            client,
+            f"{supervisor_url}/status",
+            headers=current.supervisor_headers,
+            timeout=current.request_timeout,
+        )
+        models_response, models_error = await _get(
+            client,
+            f"{vllm_url}/v1/models",
+            headers=current.vllm_headers,
+            timeout=current.request_timeout,
+        )
+        metrics_response, metrics_error = await _get(
+            client,
+            f"{vllm_url}/metrics",
+            headers=current.vllm_headers,
+            timeout=current.request_timeout,
+        )
+
+        supervisor: dict[str, Any]
+        if supervisor_response is None:
+            supervisor = {"reachable": False, "error": supervisor_error}
+        elif supervisor_response.status_code != 200:
+            supervisor = {
+                "reachable": False,
+                "status_code": supervisor_response.status_code,
+                "error": _detail(supervisor_response),
+            }
+        else:
+            payload = _json_or_none(supervisor_response)
+            supervisor = payload if isinstance(payload, dict) else {}
+            supervisor["reachable"] = True
+
+        vllm: dict[str, Any] = {
+            "reachable": False,
+            "models": [],
+            "metrics": {"available": False},
+            "error": None,
+        }
+        if models_response is not None and models_response.status_code == 200:
+            payload = _json_or_none(models_response) or {}
+            data = payload.get("data") if isinstance(payload, dict) else None
+            if isinstance(data, list):
+                vllm["models"] = [
+                    item.get("id")
+                    for item in data
+                    if isinstance(item, dict) and item.get("id")
+                ]
+            vllm["reachable"] = True
+        elif models_response is not None:
+            vllm["error"] = f"/v1/models returned HTTP {models_response.status_code}"
+        else:
+            vllm["error"] = models_error
+
+        if metrics_response is not None and metrics_response.status_code == 200:
+            vllm["metrics"] = summarize_metrics(metrics_response.text)
+            vllm["reachable"] = True
+        elif metrics_error and not vllm["error"]:
+            vllm["error"] = metrics_error
+
+        active_model = supervisor.get("model")
+        if not active_model and vllm["models"]:
+            active_model = vllm["models"][0]
+
+        return supervisor, vllm, active_model
+
+    def _tts_configured(current: AdminSettings) -> bool:
+        return bool(current.supervisor_tts_url or current.vllm_tts_url)
+
+    @app.get("/api/status", dependencies=[Depends(require_admin)])
+    async def status(request: Request) -> dict[str, Any]:
+        current: AdminSettings = request.app.state.settings
+        client: httpx.AsyncClient = request.app.state.http_client
+
+        supervisor, vllm, active_model = await _collect_engine(
+            client, current, current.supervisor_url, current.vllm_url
+        )
+
+        body: dict[str, Any] = {
+            "timestamp": time.time(),
+            "admin": {
+                "version": __version__,
+                "auth_required": bool(current.admin_api_key),
+            },
+            "supervisor": supervisor,
+            "vllm": vllm,
+            "active_model": active_model,
+            "tts_configured": _tts_configured(current),
+            "supervisor_tts": {"configured": False},
+            "vllm_tts": {"configured": False},
+            "active_model_tts": None,
+        }
+
+        if _tts_configured(current):
+            supervisor_tts, vllm_tts, active_model_tts = await _collect_engine(
+                client,
+                current,
+                current.supervisor_tts_url or current.supervisor_url,
+                current.vllm_tts_url or current.vllm_url,
+            )
+            body["supervisor_tts"] = supervisor_tts
+            body["vllm_tts"] = vllm_tts
+            body["active_model_tts"] = active_model_tts
+
+        return body
+
+    # ------------------------------------------------------------------
+    # Logs and catalog
+    # ------------------------------------------------------------------
+    @app.get("/api/logs", dependencies=[Depends(require_admin)])
+    async def logs(
+        request: Request,
+        lines: Annotated[int, Query(ge=1, le=2000)] | None = None,
+        engine: Annotated[str | None, Query()] = None,
+    ) -> dict[str, Any]:
+        current: AdminSettings = request.app.state.settings
+        supervisor_url = _supervisor_url_for(current, engine)
+        client: httpx.AsyncClient = request.app.state.http_client
+        count = lines or current.logs_default_lines
+        response, error = await _get(
+            client,
+            f"{supervisor_url}/logs",
+            headers=current.supervisor_headers,
+            timeout=current.request_timeout,
+        )
+        if response is None:
+            raise HTTPException(
+                status_code=502,
+                detail=f"supervisor unreachable: {error}",
+            )
+        if response.status_code != 200:
+            raise HTTPException(
+                status_code=response.status_code,
+                detail=_detail(response),
+            )
+        payload = _json_or_none(response)
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=502, detail="invalid supervisor response")
+        payload["lines"] = list(payload.get("lines", []))[-count:]
+        return payload
+
+    @app.get("/api/catalog", dependencies=[Depends(require_admin)])
+    async def model_catalog() -> dict[str, Any]:
+        return {"models": catalog()}
+
+    # ------------------------------------------------------------------
+    # Control
+    # ------------------------------------------------------------------
+    def _supervisor_url_for(current: AdminSettings, engine: str | None) -> str:
+        """Resolve which supervisor a control/logs call targets.
+
+        ``engine="tts"`` selects the dedicated TTS engine; anything else (or an
+        empty value) selects the default STT engine.
+        """
+
+        if (engine or "").strip().lower() in {"tts", "qwen3-tts", "qwen"}:
+            if not current.supervisor_tts_url:
+                raise HTTPException(
+                    status_code=400, detail="no TTS engine configured"
+                )
+            return current.supervisor_tts_url
+        return current.supervisor_url
+
+    async def _forward_control(
+        request: Request,
+        path: str,
+        payload: dict[str, Any] | None,
+    ) -> JSONResponse:
+        current: AdminSettings = request.app.state.settings
+        client: httpx.AsyncClient = request.app.state.http_client
+        engine = payload.pop("engine", None) if payload else None
+        try:
+            response = await client.post(
+                f"{_supervisor_url_for(current, engine)}{path}",
+                headers=current.supervisor_headers,
+                json=payload,
+                timeout=current.control_timeout,
+            )
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=f"supervisor unreachable: {exc}",
+            ) from exc
+
+        body = _json_or_none(response)
+        if not isinstance(body, dict):
+            body = {"detail": _detail(response)}
+        if response.status_code >= 400:
+            raise HTTPException(
+                status_code=response.status_code,
+                detail=str(body.get("detail") or _detail(response)),
+            )
+        return JSONResponse(status_code=response.status_code, content=body)
+
+    @app.post("/api/models/load", dependencies=[Depends(require_admin)])
+    async def load_model(
+        request: Request,
+        payload: dict[str, Any],
+    ) -> JSONResponse:
+        # The payload may carry "engine": "tts" to target the TTS engine; it
+        # is stripped before forwarding to the supervisor.
+        return await _forward_control(request, "/load", dict(payload))
+
+    @app.post("/api/models/unload", dependencies=[Depends(require_admin)])
+    async def unload_model(
+        request: Request,
+        payload: dict[str, Any] | None = None,
+    ) -> JSONResponse:
+        return await _forward_control(request, "/unload", dict(payload or {}))
+
+    @app.post("/api/models/restart", dependencies=[Depends(require_admin)])
+    async def restart_model(
+        request: Request,
+        payload: dict[str, Any] | None = None,
+    ) -> JSONResponse:
+        return await _forward_control(request, "/restart", dict(payload or {}))
+
+    # ------------------------------------------------------------------
+    # Static dashboard
+    # ------------------------------------------------------------------
+    if STATIC_DIR.is_dir():
+        app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+    @app.get("/", include_in_schema=False)
+    async def index() -> FileResponse:
+        return FileResponse(STATIC_DIR / "index.html", media_type="text/html")
+
+    return app
+
+
+app = create_app()

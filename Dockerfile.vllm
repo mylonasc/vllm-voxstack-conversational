@@ -1,0 +1,32 @@
+# Unified vLLM image for the VoxStack multi-model gateway.
+#
+# The default base is the vLLM-Omni server image so that one image can serve
+# either family: Voxtral streaming-ASR models use the standard vLLM flags, while
+# Qwen3-TTS CustomVoice models are served through vLLM-Omni (``vllm serve
+# --omni``).  Override VLLM_BASE_IMAGE at build time to pin a different tag.
+#
+# The model recipe for Voxtral still needs mistral-common[audio] >= 1.9.0
+# (which bundles soxr, librosa and soundfile) and a current Transformers
+# release; the Omni base already carries the TTS runtime.
+#
+# The image entrypoint is replaced by a small stdlib-only supervisor
+# (``supervisor/supervisor.py``) that owns the ``vllm serve`` child process.
+# That gives the admin UI a control plane for loading and unloading models even
+# though vLLM itself serves exactly one model per process.  The OpenAI server
+# still listens on port 8000; the supervisor control port (8001) is internal to
+# the Compose network.
+ARG VLLM_BASE_IMAGE=vllm/vllm-omni:v0.34.0
+FROM ${VLLM_BASE_IMAGE}
+
+RUN python3 -m pip install --no-cache-dir --upgrade \
+    "mistral-common[audio]>=1.9.0" \
+    librosa \
+    soxr \
+    transformers
+
+COPY supervisor /opt/vllm-supervisor
+
+# Override the base image's ["vllm", "serve"] entrypoint.  The supervisor starts
+# vLLM itself with arguments taken from environment variables and its REST API.
+ENTRYPOINT ["python3", "-u", "/opt/vllm-supervisor/supervisor.py"]
+CMD []

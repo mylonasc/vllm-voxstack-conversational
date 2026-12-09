@@ -1,0 +1,365 @@
+"""FastAPI gateway for speech models served by vLLM.
+
+Run with::
+
+    uvicorn app.main:app --host 0.0.0.0 --port 8100
+
+The gateway fronts a single vLLM engine that serves exactly one model at a
+time: either a Voxtral streaming-ASR model (realtime transcription) or a
+Qwen3-TTS CustomVoice model (speech synthesis via vLLM-Omni).  Which model is
+served is chosen at container start through ``MODEL``/``MODEL_FAMILY`` and can
+be switched at runtime from the admin dashboard.
+
+The public surface is intentionally small:
+
+* ``GET  /health``                     liveness
+* ``GET  /ready``                      readiness (checks vLLM ``/health``)
+* ``GET  /v1/models``                 OpenAI-compatible model listing
+* ``WS   /v1/realtime``               transparent vLLM/OpenAI realtime proxy
+* ``WS   /v1/stream``                 simplified raw-PCM streaming protocol
+* ``POST /v1/audio/transcriptions``   batch/near-real-time file uploads (STT)
+* ``POST /v1/audio/speech``          text-to-speech synthesis (TTS models)
+"""
+
+from __future__ import annotations
+
+import logging
+import shutil
+import tempfile
+import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Annotated
+
+import httpx
+from fastapi import (
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Request,
+    UploadFile,
+    WebSocket,
+)
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
+
+from . import __version__
+from .audio import (
+    AudioConversionError,
+    convert_to_pcm16,
+    is_raw_pcm,
+    save_upload,
+)
+from .auth import authenticate_http
+from .batch import BatchTimeoutError, BatchTranscriptionError, transcribe_audio
+from .config import Settings, get_settings
+from .realtime import (
+    SessionLimiter,
+    handle_realtime_passthrough,
+    handle_simple_stream,
+)
+
+logger = logging.getLogger(__name__)
+
+
+def _configure_logging(settings: Settings) -> None:
+    logging.basicConfig(
+        level=getattr(logging, settings.log_level, logging.INFO),
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+
+
+def _upstream_headers(settings: Settings) -> dict[str, str]:
+    return (
+        {"Authorization": f"Bearer {settings.vllm_api_key}"}
+        if settings.vllm_api_key
+        else {}
+    )
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    """Build the FastAPI application.
+
+    ``settings`` can be supplied by tests; otherwise environment configuration
+    is loaded once through :func:`get_settings`.
+    """
+
+    settings = settings or get_settings()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        _configure_logging(settings)
+        app.state.settings = settings
+        app.state.limiter = SessionLimiter(
+            settings.max_sessions,
+            settings.session_acquire_timeout,
+        )
+        app.state.http_client = httpx.AsyncClient(
+            timeout=httpx.Timeout(settings.upstream_connect_timeout)
+        )
+        app.state.started_at = time.time()
+        logger.info(
+            "Starting %s v%s -> %s (model=%s, max_sessions=%d)",
+            settings.app_name,
+            __version__,
+            settings.upstream_ws_url(settings.current_model()),
+            settings.current_model(),
+            settings.max_sessions,
+        )
+        try:
+            yield
+        finally:
+            await app.state.http_client.aclose()
+            logger.info("Stopped %s", settings.app_name)
+
+    app = FastAPI(
+        title="VoxStack API",
+        description=(
+            "Multi-model speech gateway: Voxtral realtime transcription and "
+            "Qwen3-TTS speech synthesis served by vLLM."
+        ),
+        version=__version__,
+        lifespan=lifespan,
+    )
+    app.state.settings = settings
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origin_list,
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    async def require_api_key(request: Request) -> None:
+        authenticate_http(request, request.app.state.settings)
+
+    # ------------------------------------------------------------------
+    # Health / metadata
+    # ------------------------------------------------------------------
+    @app.get("/", include_in_schema=False)
+    async def root() -> dict[str, str]:
+        return {
+            "service": settings.app_name,
+            "version": __version__,
+            "docs": "/docs",
+            "health": "/health",
+        }
+
+    @app.get("/health")
+    async def health(request: Request) -> dict[str, object]:
+        limiter: SessionLimiter = request.app.state.limiter
+        return {
+            "status": "ok",
+            "service": settings.app_name,
+            "version": __version__,
+            "model": settings.current_model(),
+            "tts_model": settings.current_tts_model(),
+            "active_sessions": limiter.active,
+            "max_sessions": limiter.limit,
+            "uptime_seconds": round(time.time() - request.app.state.started_at, 1),
+        }
+
+    @app.get("/ready")
+    async def ready(request: Request) -> JSONResponse:
+        client: httpx.AsyncClient = request.app.state.http_client
+        url = settings.upstream_http_url("/health")
+        try:
+            response = await client.get(
+                url,
+                headers=_upstream_headers(settings),
+                timeout=min(settings.upstream_connect_timeout, 10.0),
+            )
+        except Exception as exc:
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "status": "unavailable",
+                    "upstream": url,
+                    "error": str(exc),
+                },
+            )
+
+        if response.status_code != 200:
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "status": "unavailable",
+                    "upstream": url,
+                    "upstream_status": response.status_code,
+                },
+            )
+
+        return JSONResponse(
+            status_code=200,
+            content={"status": "ready", "upstream": url},
+        )
+
+    @app.get("/v1/models", dependencies=[Depends(require_api_key)])
+    async def list_models() -> dict[str, object]:
+        model = settings.current_model()
+        owner = model.split("/")[0] if "/" in model else "voxstack"
+        return {
+            "object": "list",
+            "data": [
+                {
+                    "id": model,
+                    "object": "model",
+                    "created": 0,
+                    "owned_by": owner,
+                    "root": model,
+                }
+            ],
+        }
+
+    # ------------------------------------------------------------------
+    # Realtime WebSockets
+    # ------------------------------------------------------------------
+    @app.websocket("/v1/realtime")
+    async def realtime_endpoint(websocket: WebSocket) -> None:
+        await handle_realtime_passthrough(
+            websocket,
+            websocket.app.state.settings,
+            websocket.app.state.limiter,
+        )
+
+    @app.websocket("/v1/stream")
+    async def stream_endpoint(websocket: WebSocket) -> None:
+        await handle_simple_stream(
+            websocket,
+            websocket.app.state.settings,
+            websocket.app.state.limiter,
+        )
+
+    # ------------------------------------------------------------------
+    # Batch transcription
+    # ------------------------------------------------------------------
+    @app.post("/v1/audio/transcriptions", dependencies=[Depends(require_api_key)])
+    async def transcribe(
+        request: Request,
+        file: Annotated[UploadFile, File(...)],
+        model: Annotated[str | None, Form()] = None,
+        language: Annotated[str | None, Form()] = None,
+        prompt: Annotated[str | None, Form()] = None,
+        response_format: Annotated[str, Form()] = "json",
+    ):
+        limiter: SessionLimiter = request.app.state.limiter
+        if not await limiter.acquire():
+            raise HTTPException(
+                status_code=503,
+                detail="Too many active transcription sessions; retry shortly",
+            )
+
+        tmpdir = Path(tempfile.mkdtemp(prefix="voxstack-batch-"))
+        try:
+            filename = file.filename or "upload"
+            suffix = Path(filename).suffix
+            if len(suffix) > 12:
+                suffix = ".bin"
+            input_path = tmpdir / f"input{suffix or '.bin'}"
+
+            await save_upload(file, input_path, max_bytes=settings.max_upload_bytes)
+
+            if is_raw_pcm(file.filename, file.content_type):
+                pcm_path = input_path
+                if pcm_path.stat().st_size % 2:
+                    raise AudioConversionError(
+                        "Raw PCM must contain an even number of bytes (16-bit samples)"
+                    )
+            else:
+                pcm_path = tmpdir / "audio.pcm"
+                await convert_to_pcm16(input_path, pcm_path, settings)
+
+            pcm_size = pcm_path.stat().st_size
+            max_audio_bytes = (
+                int(settings.max_audio_seconds * settings.sample_rate * 2)
+                if settings.max_audio_seconds
+                else 0
+            )
+            if max_audio_bytes and pcm_size > max_audio_bytes:
+                raise AudioConversionError(
+                    "Audio is longer than the configured limit of "
+                    f"{settings.max_audio_seconds:g}s"
+                )
+
+            result = await transcribe_audio(
+                settings,
+                pcm_path,
+                model=model or settings.current_model(),
+                language=language,
+                prompt=prompt,
+                timeout=settings.batch_timeout,
+            )
+
+            duration = pcm_size / (settings.sample_rate * 2)
+            if response_format == "text":
+                return PlainTextResponse(result["text"])
+
+            if response_format == "verbose_json":
+                return {
+                    "task": "transcribe",
+                    "language": language,
+                    "duration": round(duration, 3),
+                    "text": result["text"],
+                    "model": result["model"],
+                    "usage": result.get("usage"),
+                }
+
+            return {"text": result["text"]}
+        except AudioConversionError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except BatchTimeoutError as exc:
+            raise HTTPException(
+                status_code=504, detail="Timed out while talking to vLLM"
+            ) from exc
+        except BatchTranscriptionError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        finally:
+            limiter.release()
+            shutil.rmtree(tmpdir, ignore_errors=True)
+
+    # ------------------------------------------------------------------
+    # Text-to-speech (served when the engine runs a Qwen3-TTS model)
+    # ------------------------------------------------------------------
+    @app.post("/v1/audio/speech", dependencies=[Depends(require_api_key)])
+    async def text_to_speech(request: Request) -> Response:
+        try:
+            payload = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON body") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="Request body must be a JSON object")
+        if not payload.get("input"):
+            raise HTTPException(status_code=400, detail="Field 'input' is required")
+
+        body = dict(payload)
+        body.setdefault("model", settings.current_tts_model())
+
+        client: httpx.AsyncClient = request.app.state.http_client
+        url = settings.tts_http_url(settings.vllm_tts_path)
+        try:
+            upstream = await client.post(
+                url,
+                headers=_upstream_headers(settings),
+                json=body,
+                timeout=settings.tts_timeout,
+            )
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=502, detail=f"Timed out while talking to vLLM: {exc}"
+            ) from exc
+
+        media_type = upstream.headers.get("content-type", "application/octet-stream")
+        return Response(
+            content=upstream.content,
+            status_code=upstream.status_code,
+            media_type=media_type,
+        )
+
+    return app
+
+
+app = create_app()
