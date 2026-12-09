@@ -1,0 +1,57 @@
+---
+title: Architecture
+sidebar_position: 2
+---
+
+import useBaseUrl from "@docusaurus/useBaseUrl";
+
+# Architecture as-is
+
+VoxStack is a small FastAPI gateway in front of speech models served by
+[vLLM](https://github.com/vllm-project/vllm). vLLM serves **exactly one model
+per process**, so the stack runs **two engines**:
+
+<img src={useBaseUrl("/img/architecture.svg")} alt="VoxStack architecture: gateway, two vLLM engines, admin, agent" width="100%" />
+
+| Service | Port | Role |
+| --- | --- | --- |
+| `vllm` | 8000 | STT engine (Voxtral realtime by default) |
+| `vllm-tts` | 8002 | TTS engine (Qwen3-TTS CustomVoice via vLLM-Omni) |
+| `api` (gateway) | 8100 | Speech API: realtime/batch STT, TTS, OpenAI-compatible |
+| `admin` | 8101 | Dashboard + control plane for both engines |
+| `agent` | 8103 | Pipecat voice-agent pipeline (per browser connection) |
+
+Each engine container runs a stdlib **supervisor** (`supervisor/supervisor.py`
+as the image entrypoint) that owns the `vllm serve` child process and exposes
+a control port (`:8001`, internal to the Compose network only). The admin
+dashboard drives model load/unload/restart through the supervisors, so either
+engine can be reloaded independently without touching the other. The choice
+of model per engine comes from container parameters (`MODEL` /
+`MODEL_FAMILY` for STT, `TTS_MODEL` / `TTS_MODEL_FAMILY` for TTS, `auto`
+infers the family from the model id).
+
+## Request paths
+
+- **Realtime STT** — browser mic → `WS /v1/stream` (raw PCM in, JSON events
+  out) or transparent `WS /v1/realtime` passthrough → Voxtral engine.
+- **Batch STT** — `POST /v1/audio/transcriptions` (file upload, ffmpeg-converted
+  to PCM16) → streamed through the Voxtral realtime endpoint, `transcription.done`
+  collected as the result.
+- **TTS** — `POST /v1/audio/speech` → Qwen3-TTS engine on `:8002`
+  (`stream:true` relays vLLM-Omni SSE as base64 PCM).
+- **Voice agent loop** — browser `/ws` on the agent → gateway batch STT →
+  OpenAI LLM → gateway TTS → speaker. See [Voice agent](./agent).
+
+## Helper UIs
+
+| UI | URL | Purpose |
+| --- | --- | --- |
+| Admin dashboard | `http://localhost:8101` | Engine metrics, model catalog, load/unload, logs, and the **Demos & pipeline** card linking everything below |
+| Gateway API docs | `http://localhost:8100/docs` | Interactive Swagger for every endpoint |
+| STT demo | `http://localhost:5173/` (`python -m http.server 5173 -d examples/browser`) | Microphone → `/v1/stream` transcription |
+| TTS demo | `http://localhost:5173/tts.html` | Text → `/v1/audio/speech` with playback |
+| Agent demo | `http://localhost:5173/agent.html` | Full modular pipeline client (`/ws` + `/events` on `:8103`) |
+| Python clients | `examples/python/` | `mic_stream.py`, `file_transcribe.py`, `tts_synthesize.py` |
+
+The admin dashboard links are browser-reachable URLs from `GATEWAY_PUBLIC_URL`,
+`AGENT_PUBLIC_URL` and `DEMOS_PUBLIC_URL` (see [Setup](./setup)).

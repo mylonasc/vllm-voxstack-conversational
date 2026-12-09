@@ -2,6 +2,9 @@
 const sidebars = {
   docs: [
     "intro",
+    "architecture",
+    "setup",
+    "agent",
     {
       type: "category",
       label: "Spikes",

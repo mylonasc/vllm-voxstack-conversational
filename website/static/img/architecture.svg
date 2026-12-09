@@ -1,0 +1,146 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="614" role="img" aria-label="VoxStack architecture">
+  <title>VoxStack architecture</title>
+  <defs>
+    <marker id="arrow-core" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#6ea8fe"/>
+    </marker>
+    <marker id="arrow-ui" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#41d18f"/>
+    </marker>
+    <marker id="arrow-ext" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#e8b93e"/>
+    </marker>
+    <marker id="arrow-dim" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#3f9e73"/>
+    </marker>
+    <style>
+      text { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+      .box { fill: #161b26; stroke: #2a2f3d; stroke-width: 1.5; }
+      .title { fill: #e7e9ee; font-size: 15px; font-weight: 700; }
+      .sub { fill: #9aa3b5; font-size: 12px; }
+      .port-core { fill: #6ea8fe; font-size: 12px; }
+      .port-ui { fill: #41d18f; font-size: 12px; }
+      .port-ext { fill: #e8b93e; font-size: 12px; }
+      .edge-core { stroke: #6ea8fe; stroke-width: 1.6; fill: none; }
+      .edge-ui { stroke: #41d18f; stroke-width: 1.6; fill: none; }
+      .edge-ext { stroke: #e8b93e; stroke-width: 1.6; fill: none; }
+      .edge-ctl { stroke: #3f9e73; stroke-width: 1.2; stroke-dasharray: 5 4; fill: none; }
+      .edge-label { fill: #9aa3b5; font-size: 11.5px; paint-order: stroke; stroke: #101218; stroke-width: 3px; }
+      .note { fill: #9aa3b5; font-size: 12px; }
+      .legend { fill: #9aa3b5; font-size: 12.5px; }
+    </style>
+  </defs>
+
+  <rect x="2" y="2" width="1156" height="610" rx="14" fill="#101218" stroke="#2a2f3d"/>
+
+  <!-- Clients (UI) -->
+  <rect x="24" y="170" width="218" height="180" rx="12" class="box"/>
+  <rect x="24" y="170" width="5" height="180" rx="2.5" fill="#41d18f"/>
+  <text x="42" y="198" class="title">Browser clients</text>
+  <text x="42" y="218" class="port-ui">:5174 (static demo pages)</text>
+  <text x="42" y="244" class="sub">index.html — mic → /v1/stream</text>
+  <text x="42" y="264" class="sub">tts.html — /v1/audio/speech</text>
+  <text x="42" y="284" class="sub">agent.html — /ws + /events</text>
+  <text x="42" y="312" class="sub">raw PCM16 in, audio out</text>
+
+  <!-- Gateway (core) -->
+  <rect x="284" y="120" width="250" height="230" rx="12" class="box"/>
+  <rect x="284" y="120" width="5" height="230" rx="2.5" fill="#6ea8fe"/>
+  <text x="302" y="148" class="title">Gateway</text>
+  <text x="410" y="148" class="port-core">:8100</text>
+  <text x="302" y="172" class="sub">WS /v1/stream — simple PCM</text>
+  <text x="302" y="192" class="sub">WS /v1/realtime — passthrough</text>
+  <text x="302" y="212" class="sub">POST /v1/audio/transcriptions</text>
+  <text x="302" y="232" class="sub">POST /v1/audio/speech</text>
+  <text x="302" y="256" class="sub">GET /health · /ready · /v1/models</text>
+  <text x="302" y="280" class="sub">reads state.json + state-tts.json</text>
+  <text x="302" y="304" class="sub">auth · CORS · session limits</text>
+  <text x="302" y="328" class="sub">ffmpeg batch conversion</text>
+
+  <!-- Agent (core) -->
+  <rect x="284" y="390" width="250" height="150" rx="12" class="box"/>
+  <rect x="284" y="390" width="5" height="150" rx="2.5" fill="#6ea8fe"/>
+  <text x="302" y="418" class="title">Voice agent (Pipecat)</text>
+  <text x="472" y="418" class="port-core">:8103</text>
+  <text x="302" y="442" class="sub">WS /ws — one pipeline / client</text>
+  <text x="302" y="462" class="sub">SSE /events — turns · tokens</text>
+  <text x="302" y="482" class="sub">VAD → gateway STT → gpt-4o</text>
+  <text x="302" y="502" class="sub">→ gateway TTS → speaker</text>
+  <text x="302" y="524" class="sub">custom STT/TTS services</text>
+
+  <!-- STT engine (core) -->
+  <rect x="584" y="60" width="270" height="150" rx="12" class="box"/>
+  <rect x="584" y="60" width="5" height="150" rx="2.5" fill="#6ea8fe"/>
+  <text x="602" y="88" class="title">vLLM engine · STT</text>
+  <text x="776" y="88" class="port-core">:8000</text>
+  <text x="602" y="112" class="sub">mistralai/Voxtral-Mini-4B…</text>
+  <text x="602" y="132" class="sub">tokenizer-mode mistral · 4k ctx</text>
+  <text x="602" y="152" class="sub">supervisor owns `vllm serve`</text>
+  <text x="602" y="172" class="sub">control plane :8001 (internal)</text>
+  <text x="602" y="194" class="sub">state → state.json</text>
+
+  <!-- TTS engine (core) -->
+  <rect x="584" y="250" width="270" height="160" rx="12" class="box"/>
+  <rect x="584" y="250" width="5" height="160" rx="2.5" fill="#6ea8fe"/>
+  <text x="602" y="278" class="title">vLLM engine · TTS</text>
+  <text x="776" y="278" class="port-core">:8002</text>
+  <text x="602" y="302" class="sub">Qwen3-TTS-12Hz-0.6B-CustomVoice</text>
+  <text x="602" y="322" class="sub">vLLM-Omni `--omni` runtime</text>
+  <text x="602" y="342" class="sub">fused single-stage deploy</text>
+  <text x="602" y="362" class="sub">supervisor :8001 (internal)</text>
+  <text x="602" y="384" class="sub">state → state-tts.json</text>
+
+  <!-- Admin (UI) -->
+  <rect x="904" y="60" width="232" height="130" rx="12" class="box"/>
+  <rect x="904" y="60" width="5" height="130" rx="2.5" fill="#41d18f"/>
+  <text x="922" y="88" class="title">Admin dashboard</text>
+  <text x="1058" y="88" class="port-ui">:8101</text>
+  <text x="922" y="112" class="sub">metrics · logs · catalog</text>
+  <text x="922" y="132" class="sub">load / unload / restart</text>
+  <text x="922" y="152" class="sub">engine + family selectors</text>
+  <text x="922" y="172" class="sub">vanilla JS, no CDN</text>
+
+  <!-- OpenAI (external) -->
+  <rect x="904" y="250" width="232" height="110" rx="12" class="box"/>
+  <rect x="904" y="250" width="5" height="110" rx="2.5" fill="#e8b93e"/>
+  <text x="922" y="278" class="title">OpenAI cloud</text>
+  <text x="922" y="302" class="sub">gpt-4o — LLM turns only</text>
+  <text x="922" y="322" class="sub">STT + TTS stay on the LAN</text>
+  <text x="922" y="344" class="sub">needs OPENAI_API_KEY</text>
+
+  <!-- Edges: UI -> core -->
+  <line x1="242" y1="230" x2="284" y2="230" class="edge-ui" marker-end="url(#arrow-ui)"/>
+  <text x="244" y="222" class="edge-label">WS PCM</text>
+  <line x1="242" y1="282" x2="284" y2="300" class="edge-ui" marker-end="url(#arrow-ui)"/>
+  <text x="244" y="274" class="edge-label">HTTP</text>
+
+  <!-- Edges: core -> core -->
+  <line x1="534" y1="200" x2="584" y2="140" class="edge-core" marker-end="url(#arrow-core)"/>
+  <text x="440" y="166" class="edge-label">realtime + batch</text>
+  <line x1="534" y1="236" x2="584" y2="320" class="edge-core" marker-end="url(#arrow-core)"/>
+  <text x="452" y="300" class="edge-label">audio/speech</text>
+  <line x1="420" y1="390" x2="420" y2="351" class="edge-core" marker-end="url(#arrow-core)"/>
+  <text x="428" y="376" class="edge-label">speech API</text>
+
+  <!-- Edge: core -> external -->
+  <path d="M 534 500 L 903 500 L 903 360" class="edge-ext" marker-end="url(#arrow-ext)"/>
+  <text x="700" y="492" class="edge-label">Responses API</text>
+
+  <!-- Edges: UI control plane -->
+  <line x1="904" y1="125" x2="855" y2="125" class="edge-ctl" marker-end="url(#arrow-dim)"/>
+  <text x="768" y="50" class="edge-label">control</text>
+  <line x1="904" y1="155" x2="855" y2="330" class="edge-ctl" marker-end="url(#arrow-dim)"/>
+  <text x="776" y="240" class="edge-label">control</text>
+
+  <!-- Legend -->
+  <circle cx="580" cy="556" r="5" fill="#6ea8fe"/>
+  <text x="592" y="560" class="legend">core backend</text>
+  <circle cx="730" cy="556" r="5" fill="#e8b93e"/>
+  <text x="742" y="560" class="legend">external service</text>
+  <circle cx="890" cy="556" r="5" fill="#41d18f"/>
+  <text x="902" y="560" class="legend">user interface</text>
+
+  <!-- Footnote -->
+  <text x="24" y="584" class="note">One model per engine process (vLLM limitation) — the supervisor owns `vllm serve` so models reload without recreating containers.</text>
+  <text x="24" y="602" class="note">Shared volumes: hf-cache (weights), vllm-admin (state.json + state-tts.json).</text>
+</svg>
