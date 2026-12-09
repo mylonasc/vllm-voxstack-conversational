@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from app.adapters.base import BackendError, BackendInfo
 from app.adapters.openai_audio import OpenAISpeechTTS, OpenAITranscriptionsSTT
+from app.adapters.qwen_asr import Qwen3ASRSTT
 from app.adapters.stt import STTBackend
 from app.adapters.tts import TTSBackend
 from app.adapters.voxtral import VoxtralRealtimeSTT
@@ -17,6 +18,7 @@ from app.adapters.voxtral import VoxtralRealtimeSTT
 STT_BACKENDS: dict[str, type[STTBackend]] = {
     "voxtral-realtime": VoxtralRealtimeSTT,
     "openai-transcriptions": OpenAITranscriptionsSTT,
+    "qwen3-asr": Qwen3ASRSTT,
 }
 
 TTS_BACKENDS: dict[str, type[TTSBackend]] = {
