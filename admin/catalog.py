@@ -102,6 +102,43 @@ _CATALOG: list[dict[str, Any]] = [
         ),
     },
     {
+        "id": "CohereLabs/cohere-transcribe-2.0-vllm",
+        "label": "Cohere Transcribe 2.0 (vLLM)",
+        "vendor": "Cohere",
+        "family": "cohere-asr",
+        "task": "offline-asr",
+        "parameters": "~2B",
+        "license": "Apache-2.0",
+        "languages": [
+            "en",
+            "fr",
+            "es",
+            "de",
+            "pt",
+            "el",
+            "nl",
+            "pl",
+            "it",
+            "ar",
+            "zh",
+            "ja",
+            "ko",
+            "vi",
+        ],
+        "streaming": False,
+        "tts": False,
+        "community": False,
+        "recommended": False,
+        "notes": (
+            "Open-weight batch ASR with word timestamps; benchmarked at 3.3% "
+            "WER on this repo's FLEURS set (see docs/cohere-transcribe-benchmark.md). "
+            "Needs the dedicated vLLM image (vllm/vllm-openai:cohere-asr-v2), "
+            "not the stack's vLLM-Omni image, so it is not a one-click load: "
+            "serve it on port 8005 and point the harness at it. CPU fallback "
+            "via CrispASR GGUF (cstr/cohere-transcribe-2.0-GGUF, Q8_0)."
+        ),
+    },
+    {
         "id": "mistralai/Voxtral-Mini-3B-2507",
         "label": "Voxtral Mini 3B 2507",
         "vendor": "Mistral AI",

@@ -12,3 +12,5 @@ build/
 .coverage
 htmlcov/
 examples/browser/.parcel-cache/
+# Spike eval-set audio and other large generated data (reproducible via each spike's scripts).
+spikes/*/data/
