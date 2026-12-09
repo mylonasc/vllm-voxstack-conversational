@@ -94,8 +94,10 @@
       <h1>VoxStack TTS demo</h1>
       <p class="lede">
         Sends text to <code>POST /v1/audio/speech</code> and plays the returned
-        audio. Requires a Qwen3-TTS model to be loaded. For speech-to-text, see
-        the <a href="/index.html">realtime demo</a>.
+        audio. Streaming mode plays the first chunk as soon as it arrives;
+        buffered mode waits for the whole WAV. Requires a Qwen3-TTS model to be
+        loaded. For speech-to-text, see the
+        <a href="/index.html">realtime demo</a>.
       </p>
 
       <section class="panel">
@@ -120,6 +122,13 @@
             API key (optional)
             <input id="apiKey" type="password" placeholder="SERVICE_API_KEY" />
           </label>
+          <label>
+            Mode
+            <select id="mode">
+              <option value="stream" selected>Streaming (SSE)</option>
+              <option value="buffer">Buffered (WAV)</option>
+            </select>
+          </label>
         </div>
         <div class="controls" style="margin-top: 14px">
           <label class="span-2">
@@ -135,7 +144,9 @@
         <p class="note">
           The gateway needs <code>MODEL=Qwen/Qwen3-TTS-12Hz-*</code> (or load one
           from the admin dashboard). With a Voxtral model loaded, synthesis
-          returns the upstream error instead of audio.
+          returns the upstream error instead of audio. Streaming mode sends
+          <code>"stream": true</code> and plays base64 PCM from
+          <code>speech.audio.delta</code> events as it arrives.
         </p>
       </section>
 
@@ -148,10 +159,253 @@
     <script>
       const $ = (id) => document.getElementById(id);
 
+      let audioCtx = null;
+      let sources = [];
+      let nextStart = 0;
+      let downloadUrl = null;
+
       function setStatus(text, kind) {
         const el = $("status");
         el.textContent = text;
         el.className = "status" + (kind ? " " + kind : "");
+      }
+
+      function stopPlayback() {
+        for (const source of sources) {
+          try {
+            source.stop();
+          } catch {
+            /* already stopped */
+          }
+        }
+        sources = [];
+        if (audioCtx) {
+          audioCtx.close().catch(() => {});
+          audioCtx = null;
+        }
+      }
+
+      function base64ToBytes(value) {
+        const binary = atob(value);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        return bytes;
+      }
+
+      // Locate the PCM payload in a (possibly still streaming) WAV header.
+      function parseWavHeader(bytes) {
+        if (
+          bytes.length < 12 ||
+          String.fromCharCode(...bytes.subarray(0, 4)) !== "RIFF" ||
+          String.fromCharCode(...bytes.subarray(8, 12)) !== "WAVE"
+        ) {
+          return null;
+        }
+        let sampleRate = 24000;
+        let channels = 1;
+        let pos = 12;
+        while (pos + 8 <= bytes.length) {
+          const id = String.fromCharCode(...bytes.subarray(pos, pos + 4));
+          const size = new DataView(
+            bytes.buffer,
+            bytes.byteOffset + pos + 4,
+            4
+          ).getUint32(0, true);
+          if (id === "fmt ") {
+            // Wait for the whole fmt chunk before trusting the fields.
+            if (bytes.length - (pos + 8) < 16) return null;
+            const fmt = new DataView(
+              bytes.buffer,
+              bytes.byteOffset + pos + 8,
+              16
+            );
+            channels = fmt.getUint16(2, true);
+            sampleRate = fmt.getUint32(4, true);
+          }
+          if (id === "data") {
+            return { offset: pos + 8, sampleRate, channels };
+          }
+          pos += 8 + size + (size & 1);
+        }
+        return null;
+      }
+
+      function playPcm(bytes, sampleRate) {
+        const frameCount = Math.floor(bytes.length / 2);
+        if (!frameCount) return;
+        const view = new DataView(bytes.buffer, bytes.byteOffset, frameCount * 2);
+        const buffer = audioCtx.createBuffer(1, frameCount, sampleRate || 24000);
+        const channel = buffer.getChannelData(0);
+        for (let i = 0; i < frameCount; i++) {
+          channel[i] = view.getInt16(i * 2, true) / 32768;
+        }
+        const source = audioCtx.createBufferSource();
+        source.buffer = buffer;
+        source.connect(audioCtx.destination);
+        const start = Math.max(audioCtx.currentTime + 0.02, nextStart);
+        source.start(start);
+        nextStart = start + buffer.duration;
+        sources.push(source);
+        source.onended = () => {
+          sources = sources.filter((item) => item !== source);
+        };
+      }
+
+      function wavBlob(chunks, dataSize, sampleRate, channels) {
+        const header = new ArrayBuffer(44);
+        const view = new DataView(header);
+        const write = (offset, text) => {
+          for (let i = 0; i < text.length; i++) {
+            view.setUint8(offset + i, text.charCodeAt(i));
+          }
+        };
+        write(0, "RIFF");
+        view.setUint32(4, 36 + dataSize, true);
+        write(8, "WAVE");
+        write(12, "fmt ");
+        view.setUint32(16, 16, true);
+        view.setUint16(20, 1, true);
+        view.setUint16(22, channels, true);
+        view.setUint32(24, sampleRate, true);
+        view.setUint32(28, sampleRate * channels * 2, true);
+        view.setUint16(32, channels * 2, true);
+        view.setUint16(34, 16, true);
+        write(36, "data");
+        view.setUint32(40, dataSize, true);
+        return new Blob([header, ...chunks], { type: "audio/wav" });
+      }
+
+      async function errorDetail(response) {
+        let detail = response.statusText;
+        try {
+          const payload = await response.json();
+          detail = payload.detail || payload.error || JSON.stringify(payload);
+        } catch {
+          /* non-JSON error body */
+        }
+        return `HTTP ${response.status}: ${detail}`;
+      }
+
+      function publishAudio(blob) {
+        if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+        downloadUrl = URL.createObjectURL(blob);
+        const player = $("player");
+        player.src = downloadUrl;
+        player.hidden = false;
+        const download = $("download");
+        download.href = downloadUrl;
+        download.hidden = false;
+        return blob;
+      }
+
+      async function streamSpeech(base, body, headers) {
+        const started = performance.now();
+        audioCtx = new AudioContext();
+        await audioCtx.resume();
+        nextStart = audioCtx.currentTime + 0.05;
+
+        body.stream = true;
+        const response = await fetch(base + "/v1/audio/speech", {
+          method: "POST",
+          headers,
+          body: JSON.stringify(body),
+        });
+        if (!response.ok) throw new Error(await errorDetail(response));
+        if (!response.body) {
+          throw new Error("This browser cannot stream response bodies");
+        }
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let pending = "";
+        let wav = new Uint8Array(0);
+        let headerDone = false;
+        let sampleRate = 24000;
+        let channels = 1;
+        const pcmChunks = [];
+        let pcmBytes = 0;
+        let chunkCount = 0;
+        let firstAudioAt = null;
+
+        const handleFrame = (frame) => {
+          const line = frame
+            .split(/\r?\n/)
+            .find((item) => item.startsWith("data:"));
+          if (!line) return;
+          let event;
+          try {
+            event = JSON.parse(line.slice(5).trim());
+          } catch {
+            return;
+          }
+          if (!event.audio) return;
+
+          const bytes = base64ToBytes(event.audio);
+          if (event.sample_rate) sampleRate = event.sample_rate;
+          if (event.channels) channels = event.channels;
+
+          let pcm = bytes;
+          if (!headerDone) {
+            const merged = new Uint8Array(wav.length + bytes.length);
+            merged.set(wav);
+            merged.set(bytes, wav.length);
+            wav = merged;
+            const header = parseWavHeader(wav);
+            if (!header) return; // header split across frames
+            headerDone = true;
+            sampleRate = header.sampleRate || sampleRate;
+            channels = header.channels || channels;
+            pcm = wav.subarray(header.offset);
+          }
+          if (!pcm.length) return;
+
+          if (firstAudioAt === null) {
+            firstAudioAt = performance.now() - started;
+            $("hint").textContent =
+              `First audio after ${firstAudioAt.toFixed(0)} ms · streaming`;
+          }
+          chunkCount += 1;
+          pcmBytes += pcm.length;
+          pcmChunks.push(pcm.slice());
+          playPcm(pcm, sampleRate);
+        };
+
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          pending += decoder.decode(value, { stream: true });
+          let boundary;
+          while ((boundary = pending.indexOf("\n\n")) !== -1) {
+            const frame = pending.slice(0, boundary);
+            pending = pending.slice(boundary + 2);
+            handleFrame(frame);
+          }
+        }
+        pending += decoder.decode();
+        if (pending.trim()) handleFrame(pending);
+
+        if (!chunkCount) throw new Error("The stream contained no audio");
+        publishAudio(wavBlob(pcmChunks, pcmBytes, sampleRate, channels));
+        $("hint").textContent =
+          `Streamed ${chunkCount} chunks · first audio ` +
+          `${firstAudioAt === null ? "?" : firstAudioAt.toFixed(0)} ms · ` +
+          `${(pcmBytes / 1024).toFixed(1)} KiB PCM`;
+        setStatus("Streaming done", "live");
+      }
+
+      async function bufferedSpeech(base, body, headers) {
+        const response = await fetch(base + "/v1/audio/speech", {
+          method: "POST",
+          headers,
+          body: JSON.stringify(body),
+        });
+        if (!response.ok) throw new Error(await errorDetail(response));
+        const blob = await response.blob();
+        publishAudio(blob);
+        $("hint").textContent =
+          `${blob.type || "audio"} · ${(blob.size / 1024).toFixed(1)} KiB`;
+        setStatus("Done", "live");
+        await $("player").play().catch(() => {});
       }
 
       async function synthesize() {
@@ -161,6 +415,7 @@
         const language = $("language").value.trim();
         const apiKey = $("apiKey").value.trim();
         const text = $("text").value.trim();
+        const mode = $("mode").value;
 
         if (!text) {
           setStatus("Enter text first", "error");
@@ -175,36 +430,15 @@
         const headers = { "Content-Type": "application/json" };
         if (apiKey) headers.Authorization = "Bearer " + apiKey;
 
+        stopPlayback();
         $("speak").disabled = true;
-        setStatus("Synthesizing");
+        setStatus(mode === "stream" ? "Streaming" : "Synthesizing");
         try {
-          const response = await fetch(base + "/v1/audio/speech", {
-            method: "POST",
-            headers,
-            body: JSON.stringify(body),
-          });
-          if (!response.ok) {
-            let detail = response.statusText;
-            try {
-              const payload = await response.json();
-              detail = payload.detail || payload.error || JSON.stringify(payload);
-            } catch {
-              /* non-JSON error body */
-            }
-            throw new Error(`HTTP ${response.status}: ${detail}`);
+          if (mode === "stream") {
+            await streamSpeech(base, body, headers);
+          } else {
+            await bufferedSpeech(base, body, headers);
           }
-          const blob = await response.blob();
-          const url = URL.createObjectURL(blob);
-          const player = $("player");
-          player.src = url;
-          player.hidden = false;
-          $("hint").textContent =
-            `${blob.type || "audio"} · ${(blob.size / 1024).toFixed(1)} KiB`;
-          const download = $("download");
-          download.href = url;
-          download.hidden = false;
-          setStatus("Done", "live");
-          await player.play().catch(() => {});
         } catch (error) {
           setStatus("Error", "error");
           $("hint").textContent = error.message || String(error);
