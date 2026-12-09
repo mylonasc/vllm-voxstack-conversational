@@ -74,6 +74,19 @@ Key findings:
   ~3 GB VRAM and matches its intelligibility on the spot-check; 16 voices
   are fixed + styled (no custom-voice cloning, no SSE token streaming).
 
+## Multilingual voice samples
+
+Same 4 EN + 4 DE phrases as the other TTS spikes (see `spikes/README.md`),
+`nina` voice, CUDA and ONNX backends. The two backends produce
+near-identical audio (byte-identical transcripts in the WER spot-check).
+
+| # | English | Deutsch | CUDA EN / DE 🔊 | ONNX EN / DE 🔊 |
+| --- | --- | --- | --- | --- |
+| greeting | Good evening! Your table for two is ready. | Guten Abend! Ihr Tisch für zwei ist bereit. | [3.2 s](results/voices/libra-cuda/en-greeting.wav) / [3.5 s](results/voices/libra-cuda/de-greeting.wav) | [3.1 s](results/voices/libra-onnx/en-greeting.wav) / [3.3 s](results/voices/libra-onnx/de-greeting.wav) |
+| price | The total is $42.50, due at half past six. | Der Gesamtbetrag ist 42,50 Euro, fällig um halb sieben. | [5.6 s](results/voices/libra-cuda/en-price.wav) / [6.0 s](results/voices/libra-cuda/de-price.wav) | [5.1 s](results/voices/libra-onnx/en-price.wav) / [5.8 s](results/voices/libra-onnx/de-price.wav) |
+| nameday | Doctor Müller will see you on Friday, March 14th. | Frau Doktor Müller empfängt Sie am Freitag, dem 14. März. | [3.9 s](results/voices/libra-cuda/en-nameday.wav) / [5.1 s](results/voices/libra-cuda/de-nameday.wav) | [3.8 s](results/voices/libra-onnx/en-nameday.wav) / [5.1 s](results/voices/libra-onnx/de-nameday.wav) |
+| request | Excuse me, could you speak a little more slowly, please? | Entschuldigen Sie, könnten Sie bitte etwas langsamer sprechen? | [3.8 s](results/voices/libra-cuda/en-request.wav) / [4.2 s](results/voices/libra-cuda/de-request.wav) | [3.6 s](results/voices/libra-onnx/en-request.wav) / [3.8 s](results/voices/libra-onnx/de-request.wav) |
+
 ## Follow-ups
 
 - Gateway wiring (future deploy decision): point a TTS engine at this SSE
