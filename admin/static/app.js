@@ -332,6 +332,52 @@
     return data;
   }
 
+  const PIPELINE_LINKS = [
+    { key: "agent_pipeline", label: "Voice agent pipeline", primary: true },
+    { key: "stt_demo", label: "STT demo" },
+    { key: "tts_demo", label: "TTS demo" },
+    { key: "gateway_docs", label: "Gateway API docs" },
+    { key: "agent_health", label: "Agent health" },
+    { key: "gateway_health", label: "Gateway health" },
+  ];
+
+  async function refreshLinks() {
+    let info = null;
+    try {
+      info = await api("/api/info");
+    } catch (error) {
+      console.warn("info refresh failed", error);
+    }
+    const links = (info && info.links) || {};
+    const blurb = $("pipeline-blurb");
+    if (blurb) {
+      blurb.textContent =
+        "Voice agent pipeline: microphone → gateway STT → LLM → gateway TTS → speaker. " +
+        "The demos exercise each stage on its own.";
+    }
+    const row = $("pipeline-links");
+    if (!row) return;
+    row.replaceChildren();
+    let shown = 0;
+    for (const { key, label, primary } of PIPELINE_LINKS) {
+      if (!links[key]) continue;
+      const anchor = document.createElement("a");
+      anchor.className = primary ? "btn btn-primary" : "btn";
+      anchor.href = links[key];
+      anchor.target = "_blank";
+      anchor.rel = "noopener";
+      anchor.textContent = label;
+      row.appendChild(anchor);
+      shown += 1;
+    }
+    if (!shown) {
+      const empty = document.createElement("span");
+      empty.className = "muted small";
+      empty.textContent = "No entry points configured.";
+      row.appendChild(empty);
+    }
+  }
+
   async function refreshCatalog() {
     try {
       const data = await api("/api/catalog");
@@ -382,7 +428,11 @@
       console.warn("status refresh failed", error);
       return;
     }
-    await Promise.allSettled([refreshCatalog(), refreshLogs(force)]);
+    await Promise.allSettled([
+      refreshLinks(),
+      refreshCatalog(),
+      refreshLogs(force),
+    ]);
   }
 
   /* ------------------------------------------------------------------ */

@@ -386,6 +386,40 @@ def test_supervisor_key_is_forwarded(upstream) -> None:
 # ---------------------------------------------------------------------------
 # Catalog, logs and control
 # ---------------------------------------------------------------------------
+def test_info_lists_public_links(upstream) -> None:
+    _, url = upstream
+    settings = make_admin(
+        url,
+        gateway_public_url="http://example.com:8100/",
+        agent_public_url="http://example.com:8103/",
+        demos_public_url="http://example.com:5173/",
+    )
+    with TestClient(create_app(settings)) as client:
+        payload = client.get("/api/info").json()
+
+    assert payload["links"] == {
+        "gateway_docs": "http://example.com:8100/docs",
+        "gateway_health": "http://example.com:8100/health",
+        "agent_health": "http://example.com:8103/health",
+        "agent_pipeline": "http://example.com:5173/agent.html",
+        "stt_demo": "http://example.com:5173/index.html",
+        "tts_demo": "http://example.com:5173/tts.html",
+    }
+
+
+def test_info_omits_demo_links_when_unset(upstream) -> None:
+    _, url = upstream
+    settings = make_admin(url, demos_public_url=None)
+    with TestClient(create_app(settings)) as client:
+        payload = client.get("/api/info").json()
+
+    assert payload["links"] == {
+        "gateway_docs": "http://127.0.0.1:8100/docs",
+        "gateway_health": "http://127.0.0.1:8100/health",
+        "agent_health": "http://127.0.0.1:8103/health",
+    }
+
+
 def test_catalog_marks_gateway_compatibility(upstream) -> None:
     _, url = upstream
     with TestClient(create_app(make_admin(url))) as client:
