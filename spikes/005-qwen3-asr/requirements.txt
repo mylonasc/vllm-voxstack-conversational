@@ -1,0 +1,2 @@
+# Client-side dependencies for the Qwen3-ASR spike.
+httpx>=0.27,<1.0
