@@ -57,12 +57,17 @@ class OpenAITranscriptionsSTT:
     def _headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self._api_key}"} if self._api_key else {}
 
+    def open_stream(self, **kwargs):  # type: ignore[no-untyped-def]
+        """Batch-only endpoint: streaming is not supported."""
+        raise BackendError(f"{self.name} does not support streaming")
+
     async def transcribe(
         self,
         audio: bytes,
         *,
         sample_rate: int = SAMPLE_RATE,
         language: str | None = None,
+        prompt: str | None = None,
     ) -> TranscriptionResult:
         from app.adapters.audio import resample_mono
 
@@ -71,6 +76,8 @@ class OpenAITranscriptionsSTT:
         data: dict[str, str] = {"model": self._model, "response_format": "verbose_json"}
         if language:
             data["language"] = language
+        if prompt:
+            data["prompt"] = prompt
         files = {"file": ("audio.pcm", audio, "audio/x-pcm")}
 
         client = self._client or httpx.AsyncClient()
