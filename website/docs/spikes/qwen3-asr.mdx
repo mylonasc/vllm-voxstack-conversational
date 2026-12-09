@@ -1,0 +1,29 @@
+---
+title: "005 · Qwen3-ASR"
+sidebar_position: 6
+---
+
+import FilterTable from "@site/src/components/FilterTable";
+import { cols005, rows005 } from "@site/src/data/spikes";
+
+# 005 · Qwen3-ASR
+
+**Question:** can [Qwen3-ASR](https://huggingface.co/Qwen/Qwen3-ASR-1.7B-hf)
+(1.7B + 0.6B, Apache-2.0) serve as the stack STT — and does vLLM-Omni
+servability make gateway integration free?
+**Status: complete, proposal open.**
+
+**Method:** Transformers path for both sizes (GPU + 0.6B CPU spot-check) and
+the 0.6B model served by the stack's own vLLM-Omni image, over 42 FLEURS
+clips (en/de/ja). Hotwords checked on a targeted clip: `prompt="Vocabulary:
+Lakkha Singh, bhajans."` recovered both rare terms (70% → ~30% WER there).
+
+<FilterTable columns={cols005} rows={rows005} placeholder="Filter… (try: vllm, 1.7B)" />
+
+## Verdict
+
+1.7B is the accuracy pick (best German 1.64%, best Japanese CER 2.90%);
+0.6B on the existing vLLM-Omni image is the cheapest deploy (114× realtime,
+p50 146 ms, no new server or image). Gaps: no in-model word timestamps
+(forced-aligner sibling untested), streaming mode untested. Full harness and
+raw JSON: `spikes/005-qwen3-asr/` in the repo.

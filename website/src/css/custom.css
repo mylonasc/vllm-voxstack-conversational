@@ -1,0 +1,73 @@
+/**
+ * VoxStack docs theme — matches the stack's dark dashboard aesthetic.
+ */
+
+:root {
+  --ifm-color-primary: #6ea8fe;
+  --ifm-color-primary-dark: #4f8df5;
+  --ifm-color-primary-darker: #3f7ef0;
+  --ifm-color-primary-darkest: #2f6ae0;
+  --ifm-color-primary-light: #8db9ff;
+  --ifm-color-primary-lighter: #a5c7ff;
+  --ifm-color-primary-lightest: #c2d8ff;
+  --ifm-background-color: #101218;
+  --ifm-background-surface-color: #181b24;
+  --docusaurus-highlighted-code-line-bg: rgba(110, 168, 254, 0.12);
+}
+
+html[data-theme="dark"] {
+  --ifm-background-color: #101218;
+  --ifm-background-surface-color: #181b24;
+  --ifm-navbar-background-color: #151924;
+  --ifm-footer-background-color: #0c0e13;
+}
+
+.filter-table-toolbar {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  margin-bottom: 0.5rem;
+}
+
+.filter-table-toolbar input {
+  flex: 1;
+  padding: 0.45rem 0.7rem;
+  border-radius: 8px;
+  border: 1px solid var(--ifm-color-emphasis-300);
+  background: var(--ifm-background-surface-color);
+  color: var(--ifm-font-color-base);
+}
+
+.filter-table th.sortable {
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.filter-table th.sortable:hover {
+  color: var(--ifm-color-primary);
+}
+
+.voice-sample {
+  border: 1px solid var(--ifm-color-emphasis-300);
+  border-radius: 12px;
+  padding: 0.75rem 1rem;
+  margin-bottom: 0.75rem;
+  background: var(--ifm-background-surface-color);
+}
+
+.voice-sample figcaption {
+  font-weight: 600;
+  margin-bottom: 0.25rem;
+}
+
+.voice-sample audio {
+  width: 100%;
+  height: 2.2rem;
+}
+
+.voice-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 0.75rem;
+}

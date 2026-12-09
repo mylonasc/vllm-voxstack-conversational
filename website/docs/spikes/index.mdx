@@ -1,0 +1,39 @@
+---
+title: Spikes
+---
+
+import FilterTable from "@site/src/components/FilterTable";
+import { sttColumns, sttRows, ttsColumns, ttsRows } from "@site/src/data/overview";
+
+# Benchmark spikes
+
+A spike is a time-boxed experiment answering one question about the stack.
+Spikes live in `spikes/` so their code and evidence survive after the
+benchmark: harnesses, raw result JSON and write-ups. Nothing in serving code
+imports from a spike.
+
+Type in the box to filter; click any column header to sort (click again to
+reverse, a third time to clear).
+
+## Speech-to-text
+
+42 FLEURS clips (en/de/ja) for most engines; Nemotron ran 14 English clips;
+Voxtral/Cohere ran 42 en/de/el clips. WERs are not comparable across eval
+sets — compare trends, not decimals. `n/m` = not measured.
+
+<FilterTable columns={sttColumns} rows={sttRows} placeholder="Filter STT engines… (try: cpu, streaming, apache)" />
+
+## Text-to-speech
+
+Same 3 agent-domain texts per engine (plus the [fixed EN/DE phrase set](/spikes/voices)
+with playable samples below).
+
+<FilterTable columns={ttsColumns} rows={ttsRows} placeholder="Filter TTS engines… (try: streaming, onnx, lock)" />
+
+## What was not measured
+
+- **Init/startup time** systematically (only 001 JIT + warm-ready, 002
+  ~1–2 min server start, 003 ~20 s cold were noted).
+- **CPU RAM footprints** except the Cohere GGUF (~2.6 GB RSS).
+- **Time-to-first-partial for Voxtral realtime** and **Qwen3-ASR streaming
+  mode** (weights unify streaming/offline; only batch measured).

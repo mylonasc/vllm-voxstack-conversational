@@ -1,0 +1,26 @@
+---
+title: "004 · Granite TurboCTC"
+sidebar_position: 5
+---
+
+import FilterTable from "@site/src/components/FilterTable";
+import { cols004, rows004 } from "@site/src/data/spikes";
+
+# 004 · Granite TurboCTC
+
+**Question:** can [Granite Speech 5.0 TurboCTC](https://huggingface.co/ibm-granite/granite-speech-5.0-470m-turboctc)
+(470M, Apache-2.0, CTC greedy) serve as the stack STT?
+**Status: complete, proposal open.**
+
+**Method:** Transformers `AutoModelForCTC` behind a minimal batch server, 42
+FLEURS clips (en/de/ja), c=1,4, GPU fp16 vs CPU fp32. Streaming evaluated as
+block-chunked prefix decoding (2 s blocks): first partial in ~8 ms on GPU.
+
+<FilterTable columns={cols004} rows={rows004} placeholder="Filter… (try: cpu, ja)" />
+
+## Verdict
+
+Fastest STT measured here (131× GPU, 40× CPU, ~1 GB VRAM) with accuracy
+between Voxtral and Cohere. Streaming story is DIY block-chunking; word
+timestamps need audio.cpp. Full harness and raw JSON:
+`spikes/004-granite-stt/` in the repo.

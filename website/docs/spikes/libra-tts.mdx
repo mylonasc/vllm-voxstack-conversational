@@ -1,0 +1,37 @@
+---
+title: "003 · Libra-TTS"
+sidebar_position: 4
+---
+
+import FilterTable from "@site/src/components/FilterTable";
+import VoiceSample from "@site/src/components/VoiceSample";
+import { cols003, rows003 } from "@site/src/data/spikes";
+
+# 003 · Libra-TTS
+
+**Question:** can [Ekam/Libra-TTS](https://huggingface.co/Ekam/Libra-TTS)
+(0.3B, Apache-2.0, distilled from Qwen3-TTS-1.7B) replace or complement the
+Qwen3-TTS engine — on GPU with far less VRAM, or on CPU via ONNX?
+**Status: complete, proposal open.**
+
+**Method:** `LibraTTS.synthesize` behind a minimal OpenAI-compatible SSE
+spike server (`nina` voice, same 3 agent-domain texts), c=1,2,4. Listen
+below — CUDA and ONNX transcripts are identical.
+
+<FilterTable columns={cols003} rows={rows003} placeholder="Filter… (try: onnx, lock)" />
+
+## Samples
+
+<div className="voice-grid">
+  <VoiceSample caption="CUDA — short" src="audio/003/libra-cuda/en-request.wav" />
+  <VoiceSample caption="ONNX — short" src="audio/003/libra-onnx/en-request.wav" />
+</div>
+More variants on the [voice comparison page](./voices).
+
+## Verdict
+
+Stock CUDA graphs break under concurrent `synthesize()` calls
+(`cudaErrorStreamCapture*`); a process lock serializes to 9/9 at RTF 12.5×,
+~3 GB VRAM — scale via replicas. ONNX CPU is real (1–2× realtime). No custom
+voices, no in-talker streaming. Full harness and raw JSON:
+`spikes/003-libra-tts/` in the repo.
