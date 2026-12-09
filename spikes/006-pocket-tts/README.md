@@ -67,6 +67,19 @@ Key findings:
 * Gaps: official weights are en/fr/de/es/it/pt only (no CJK); gated
   weights + prohibited-use clause to clear before any deploy.
 
+## Multilingual voice samples
+
+Same 4 EN + 4 DE phrases as the other TTS spikes (see `spikes/README.md`),
+`alba` voice (shared across both language packs). English clips come from
+the english model, German clips from the german model — both CPU.
+
+| # | English | Deutsch | EN 🔊 | DE 🔊 |
+| --- | --- | --- | --- | --- |
+| greeting | Good evening! Your table for two is ready. | Guten Abend! Ihr Tisch für zwei ist bereit. | [2.6 s](results/voices/pocket-en-cpu/en-greeting.wav) | [3.2 s](results/voices/pocket-de-cpu/de-greeting.wav) |
+| price | The total is $42.50, due at half past six. | Der Gesamtbetrag ist 42,50 Euro, fällig um halb sieben. | [3.9 s](results/voices/pocket-en-cpu/en-price.wav) | [6.2 s](results/voices/pocket-de-cpu/de-price.wav) |
+| nameday | Doctor Müller will see you on Friday, March 14th. | Frau Doktor Müller empfängt Sie am Freitag, dem 14. März. | [2.6 s](results/voices/pocket-en-cpu/en-nameday.wav) | [3.6 s](results/voices/pocket-de-cpu/de-nameday.wav) |
+| request | Excuse me, could you speak a little more slowly, please? | Entschuldigen Sie, könnten Sie bitte etwas langsamer sprechen? | [3.0 s](results/voices/pocket-en-cpu/en-request.wav) | [3.2 s](results/voices/pocket-de-cpu/de-request.wav) |
+
 ## Follow-ups
 
 - Language gap: official weights cover en/fr/de/es/it/pt only (no CJK);

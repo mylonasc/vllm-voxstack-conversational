@@ -166,6 +166,20 @@ playback on the first 100–200 ms of audio, both are viable; vLLM is faster to
 the first sample, VoxServe is smoother. For a client that waits for a fixed
 jitter buffer, vLLM is already ahead at 0.1 s and 0.5 s.
 
+## Multilingual voice samples
+
+Same 4 EN + 4 DE phrases as the other TTS spikes (see `spikes/README.md`),
+synthesized on the vLLM Qwen3-TTS engine (`ryan` voice) for listening
+comparison. German is outside the CustomVoice models' official language
+support — judge the accent for yourself.
+
+| # | English | Deutsch | EN 🔊 | DE 🔊 |
+| --- | --- | --- | --- | --- |
+| greeting | Good evening! Your table for two is ready. | Guten Abend! Ihr Tisch für zwei ist bereit. | [4.8 s](results/voices/qwen-vllm/en-greeting.wav) | [3.6 s](results/voices/qwen-vllm/de-greeting.wav) |
+| price | The total is $42.50, due at half past six. | Der Gesamtbetrag ist 42,50 Euro, fällig um halb sieben. | [6.1 s](results/voices/qwen-vllm/en-price.wav) | [5.5 s](results/voices/qwen-vllm/de-price.wav) |
+| nameday | Doctor Müller will see you on Friday, March 14th. | Frau Doktor Müller empfängt Sie am Freitag, dem 14. März. | [14.2 s](results/voices/qwen-vllm/en-nameday.wav) | [4.8 s](results/voices/qwen-vllm/de-nameday.wav) |
+| request | Excuse me, could you speak a little more slowly, please? | Entschuldigen Sie, könnten Sie bitte etwas langsamer sprechen? | [6.6 s](results/voices/qwen-vllm/en-request.wav) | [3.8 s](results/voices/qwen-vllm/de-request.wav) |
+
 ## Interpretation
 
 * **Swapping the TTS engine to VoxServe is not an improvement here.** With the
