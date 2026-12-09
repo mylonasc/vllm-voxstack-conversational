@@ -11,6 +11,7 @@ from __future__ import annotations
 from app.adapters.base import BackendError, BackendInfo
 from app.adapters.granite import GraniteCTCSTT
 from app.adapters.libra import LibraTTSAdapter
+from app.adapters.nemotron import NemotronStreamingSTT
 from app.adapters.openai_audio import OpenAISpeechTTS, OpenAITranscriptionsSTT
 from app.adapters.pocket import PocketTTSAdapter
 from app.adapters.qwen_asr import Qwen3ASRSTT
@@ -23,6 +24,7 @@ STT_BACKENDS: dict[str, type[STTBackend]] = {
     "openai-transcriptions": OpenAITranscriptionsSTT,
     "granite-ctc": GraniteCTCSTT,
     "qwen3-asr": Qwen3ASRSTT,
+    "nemotron-streaming": NemotronStreamingSTT,
 }
 
 TTS_BACKENDS: dict[str, type[TTSBackend]] = {
