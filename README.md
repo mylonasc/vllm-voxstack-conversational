@@ -1,4 +1,14 @@
-# VoxStack API
+<h1 align="center">VoxStack</h1>
+
+<p align="center">
+  <strong>Local multi-model speech stack</strong> — Voxtral realtime transcription
+  and Qwen3-TTS synthesis behind one gateway, with a Pipecat voice agent on top.
+</p>
+
+<p align="center">
+  <a href="https://github.com/mylonasc/vllm-voxstack-conversational/actions/workflows/ci.yml"><img src="https://github.com/mylonasc/vllm-voxstack-conversational/actions/workflows/ci.yml/badge.svg" alt="CI"/></a>
+  <a href="docs/coverage.svg"><img src="docs/coverage.svg" alt="coverage: 68%"/></a>
+</p>
 
 A small FastAPI gateway for **speech models** served by
 [vLLM](https://github.com/vllm-project/vllm): **Voxtral realtime
@@ -22,25 +32,7 @@ port 8002). Each engine is chosen through container parameters (`MODEL` /
 from the model id) and can be reloaded independently from the admin
 dashboard without touching the other engine.
 
-```text
- Browser / device / Python client              Operator's browser
-             │                                        │
-             │  WS /v1/stream          (raw PCM16LE)  │  HTTP /api/*
-             │  WS /v1/realtime        (OpenAI)       │  (engine=tts
-             │  POST /v1/audio/transcriptions         │   selects TTS)
-             │  POST /v1/audio/speech  (TTS)          ▼
-             ▼                             ┌─────────────────────────┐
- ┌──────────────────────────────┐          │  Admin UI (port 8101)   │
- │  FastAPI gateway (port 8100) │          │  metrics · logs · load  │
- │  auth · limits · ffmpeg      │          └────────────┬────────────┘
- └──────┬───────────────┬───────┘                       │ HTTP
-        │ STT           │ TTS                           ▼
-        ▼               ▼                  ┌─────────────────────────────┐
- ┌─────────────┐ ┌─────────────┐           │  vLLM containers            │
- │ vLLM (:8000)│ │vLLM-Omni TTS│           │  supervisors (:8001 each)   │
- │ Voxtral STT │ │Qwen3-TTS 0.6│◀──────────│  own one `vllm serve` each  │
- └─────────────┘ └─────────────┘           └─────────────────────────────┘
-```
+![VoxStack architecture](docs/architecture.svg)
 
 The gateway and the admin dashboard are separate containers. The admin
 dashboard is a lightweight HTTP service with no GPU access and no Docker
@@ -694,9 +686,21 @@ needed.
 uv venv .venv
 uv pip install --python .venv/bin/python -r requirements-dev.txt
 .venv/bin/python -m pytest
-.venv/bin/ruff check app admin supervisor tests examples/python
-.venv/bin/python -m compileall -q app admin supervisor tests examples/python
+.venv/bin/ruff check app admin agent supervisor tests examples/python
+.venv/bin/python -m compileall -q app admin agent supervisor tests examples/python
 ```
+
+Coverage (gateway stack: `app`, `admin`, `supervisor`) is measured with
+`pytest-cov`, also run in CI (`.github/workflows/ci.yml`). The badge in
+`docs/coverage.svg` is generated from a real run — refresh it with:
+
+```bash
+.venv/bin/python -m pytest --cov=app --cov=admin --cov=supervisor --cov-report=term -q
+```
+
+The Pipecat agent tests need `pipecat-ai` (installed in the agent image, not
+the gateway venv): they skip here and run with the agent image's interpreter
+(`tests/test_agent.py`, `tests/test_observe.py`, currently 16 passing).
 
 The WAV conversion test is skipped automatically when `ffmpeg` is unavailable.
 The admin and supervisor tests use a fake supervisor/vLLM and need no GPU. The

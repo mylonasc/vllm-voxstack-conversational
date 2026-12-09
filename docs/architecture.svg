@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="600" role="img" aria-label="VoxStack architecture">
+  <title>VoxStack architecture</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#6ea8fe"/>
+    </marker>
+    <marker id="arrow-dim" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#9aa3b5"/>
+    </marker>
+    <style>
+      text { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+      .box { fill: #161b26; stroke: #2a2f3d; stroke-width: 1.5; rx: 12; }
+      .title { fill: #e7e9ee; font-size: 15px; font-weight: 700; }
+      .sub { fill: #9aa3b5; font-size: 12px; }
+      .port { fill: #6ea8fe; font-size: 12px; }
+      .edge { stroke: #6ea8fe; stroke-width: 1.6; fill: none; }
+      .edge-dim { stroke: #9aa3b5; stroke-width: 1.2; stroke-dasharray: 5 4; fill: none; }
+      .edge-label { fill: #9aa3b5; font-size: 11.5px; paint-order: stroke; stroke: #101218; stroke-width: 3px; }
+      .note { fill: #9aa3b5; font-size: 12px; }
+    </style>
+  </defs>
+
+  <rect x="2" y="2" width="1156" height="596" rx="14" fill="#101218" stroke="#2a2f3d"/>
+
+  <!-- Clients -->
+  <rect x="24" y="170" width="210" height="180" rx="12" class="box"/>
+  <text x="40" y="198" class="title">Browser clients</text>
+  <text x="40" y="218" class="port">:5174 (static demo pages)</text>
+  <text x="40" y="244" class="sub">index.html — mic → /v1/stream</text>
+  <text x="40" y="264" class="sub">tts.html — /v1/audio/speech</text>
+  <text x="40" y="284" class="sub">agent.html — /ws + /events</text>
+  <text x="40" y="312" class="sub">raw PCM16 in, audio out</text>
+
+  <!-- Gateway -->
+  <rect x="284" y="120" width="250" height="230" rx="12" class="box"/>
+  <text x="300" y="148" class="title">Gateway</text>
+  <text x="408" y="148" class="port">:8100</text>
+  <text x="300" y="172" class="sub">WS /v1/stream — simple PCM</text>
+  <text x="300" y="192" class="sub">WS /v1/realtime — passthrough</text>
+  <text x="300" y="212" class="sub">POST /v1/audio/transcriptions</text>
+  <text x="300" y="236" class="sub">POST /v1/audio/speech ──┐</text>
+  <text x="300" y="260" class="sub">GET /health · /ready · /v1/models</text>
+  <text x="300" y="284" class="sub">reads state.json + state-tts.json</text>
+  <text x="300" y="308" class="sub">auth · CORS · session limits</text>
+  <text x="300" y="330" class="sub">ffmpeg batch conversion</text>
+
+  <!-- Agent -->
+  <rect x="284" y="390" width="250" height="150" rx="12" class="box"/>
+  <text x="300" y="418" class="title">Voice agent (Pipecat)</text>
+  <text x="470" y="418" class="port">:8103</text>
+  <text x="300" y="442" class="sub">WS /ws — one pipeline / client</text>
+  <text x="300" y="462" class="sub">SSE /events — turns · tokens</text>
+  <text x="300" y="482" class="sub">VAD → gateway STT → gpt-4o</text>
+  <text x="300" y="502" class="sub">→ gateway TTS → speaker</text>
+  <text x="300" y="524" class="sub">custom STT/TTS services</text>
+
+  <!-- STT engine -->
+  <rect x="584" y="60" width="270" height="150" rx="12" class="box"/>
+  <text x="600" y="88" class="title">vLLM engine · STT</text>
+  <text x="774" y="88" class="port">:8000</text>
+  <text x="600" y="112" class="sub">mistralai/Voxtral-Mini-4B…</text>
+  <text x="600" y="132" class="sub">tokenizer-mode mistral · 4k ctx</text>
+  <text x="600" y="152" class="sub">supervisor owns `vllm serve`</text>
+  <text x="600" y="172" class="sub">control plane :8001 (internal)</text>
+  <text x="600" y="194" class="sub">state → state.json</text>
+
+  <!-- TTS engine -->
+  <rect x="584" y="250" width="270" height="160" rx="12" class="box"/>
+  <text x="600" y="278" class="title">vLLM engine · TTS</text>
+  <text x="774" y="278" class="port">:8002</text>
+  <text x="600" y="302" class="sub">Qwen3-TTS-12Hz-0.6B-CustomVoice</text>
+  <text x="600" y="322" class="sub">vLLM-Omni `--omni` runtime</text>
+  <text x="600" y="342" class="sub">fused single-stage deploy</text>
+  <text x="600" y="362" class="sub">supervisor :8001 (internal)</text>
+  <text x="600" y="384" class="sub">state → state-tts.json</text>
+
+  <!-- Admin -->
+  <rect x="904" y="60" width="232" height="130" rx="12" class="box"/>
+  <text x="920" y="88" class="title">Admin dashboard</text>
+  <text x="1056" y="88" class="port">:8101</text>
+  <text x="920" y="112" class="sub">metrics · logs · catalog</text>
+  <text x="920" y="132" class="sub">load / unload / restart</text>
+  <text x="920" y="152" class="sub">engine + family selectors</text>
+  <text x="920" y="172" class="sub">vanilla JS, no CDN</text>
+
+  <!-- OpenAI -->
+  <rect x="904" y="250" width="232" height="110" rx="12" class="box"/>
+  <text x="920" y="278" class="title">OpenAI cloud</text>
+  <text x="920" y="302" class="sub">gpt-4o — LLM turns only</text>
+  <text x="920" y="322" class="sub">STT + TTS stay on the LAN</text>
+  <text x="920" y="344" class="sub">needs OPENAI_API_KEY</text>
+
+  <!-- Edges -->
+  <line x1="234" y1="230" x2="280" y2="230" class="edge" marker-end="url(#arrow)"/>
+  <text x="196" y="218" class="edge-label">WS PCM</text>
+  <line x1="234" y1="280" x2="280" y2="300" class="edge" marker-end="url(#arrow)"/>
+  <text x="196" y="302" class="edge-label">HTTP</text>
+
+  <line x1="534" y1="200" x2="580" y2="140" class="edge" marker-end="url(#arrow)"/>
+  <text x="440" y="166" class="edge-label">realtime + batch</text>
+  <line x1="534" y1="236" x2="580" y2="320" class="edge" marker-end="url(#arrow)"/>
+  <text x="452" y="300" class="edge-label">audio/speech</text>
+
+  <line x1="420" y1="390" x2="420" y2="354" class="edge" marker-end="url(#arrow)"/>
+  <text x="428" y="376" class="edge-label">speech API</text>
+  <path d="M 534 500 L 880 500 L 880 364" class="edge" marker-end="url(#arrow)"/>
+  <text x="700" y="492" class="edge-label">Responses API</text>
+
+  <line x1="904" y1="125" x2="858" y2="125" class="edge-dim" marker-end="url(#arrow-dim)"/>
+  <text x="768" y="50" class="edge-label">control</text>
+  <line x1="904" y1="155" x2="858" y2="330" class="edge-dim" marker-end="url(#arrow-dim)"/>
+  <text x="776" y="240" class="edge-label">control</text>
+
+  <text x="24" y="578" class="note">One model per engine process (vLLM limitation) — the supervisor owns `vllm serve` so models reload without recreating containers. Shared volumes: hf-cache (weights), vllm-admin (state.json + state-tts.json).</text>
+</svg>
