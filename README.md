@@ -140,7 +140,7 @@ curl -s http://localhost:8100/v1/audio/transcriptions \
 ### Open the browser demo
 
 ```bash
-python -m http.server 5173 -d examples/browser
+./scripts/serve-demos.sh
 ```
 
 Open <http://localhost:5173>, leave the gateway URL at
@@ -187,9 +187,9 @@ Open <http://localhost:8101> after `docker compose -f deploy/compose.yaml up`. T
 - a **Demos & pipeline** card linking the full interactive loop and its
   stages: the voice agent pipeline (microphone → gateway STT → LLM →
   gateway TTS → speaker), the standalone STT/TTS browser demos, and the
-  gateway API docs. Serve the demos with
-  `python -m http.server 5173 -d examples/browser`, then open them from the
-  dashboard. The linked URLs come from `GATEWAY_PUBLIC_URL`,
+  gateway API docs. Serve the demos with `./scripts/serve-demos.sh`, then
+  open them from the dashboard (the card warns when the demo server is
+  down and tells you the script to run). The linked URLs come from `GATEWAY_PUBLIC_URL`,
   `AGENT_PUBLIC_URL` and `DEMOS_PUBLIC_URL` (unset `DEMOS_PUBLIC_URL` to
   hide the demo links).
 - a family selector on the load form (auto/voxtral/qwen3-tts); the
@@ -649,10 +649,10 @@ curl -s http://localhost:8100/v1/audio/transcriptions \
 
 `examples/browser/index.html` is a standalone demo. It captures the microphone,
 downsamples to 16 kHz with an `AudioContext`, converts to PCM16 and streams over
-`/v1/stream`:
+`/v1/stream` (serve it first: `./scripts/serve-demos.sh`):
 
 ```bash
-python -m http.server 5173 -d examples/browser
+./scripts/serve-demos.sh
 ```
 
 ### Browser text-to-speech
@@ -698,10 +698,11 @@ call leaves the box; STT and TTS stay on the LAN. Turn detection uses a
 local Silero VAD model (ONNX, CPU).
 
 ```bash
-python -m http.server 5173 -d examples/browser
+./scripts/serve-demos.sh
 ```
 
-Open <http://localhost:5173/agent.html>, press Talk and speak. The agent
+Open <http://localhost:5173/agent.html>, press Talk and speak. The pages warn
+when a backend service is unreachable and tell you what to start. The agent
 needs `OPENAI_API_KEY` in `.env` plus both engines running; without a key
 `/ws` closes immediately with code 1011 and a clear message. The STT/TTS
 models follow the engines' served models unless pinned with

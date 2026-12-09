@@ -104,10 +104,21 @@
       .note { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
       .grid { display: grid; grid-template-columns: 2fr 1fr; gap: 18px; }
       @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+      .backend-warning {
+        border: 1px solid #6a2b2b;
+        background: #2a1414;
+        color: #ffb4b4;
+        border-radius: 10px;
+        padding: 10px 14px;
+        margin: 0 0 16px;
+      }
+      .backend-warning[hidden] { display: none; }
+      .backend-warning code { color: #ffd9d9; }
     </style>
   </head>
   <body>
     <main>
+      <div id="backend-warning" class="backend-warning" role="alert" hidden></div>
       <h1>VoxStack speech demo</h1>
       <p class="lede">
         Captures microphone audio, downsamples it to 16 kHz PCM16 and streams it
@@ -190,6 +201,35 @@
         const el = $("status");
         el.textContent = text;
         el.className = "status" + (kind ? " " + kind : "");
+      }
+
+      function escapeHtml(text) {
+        return String(text)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;");
+      }
+
+      async function checkBackend() {
+        // Warn when the gateway this page talks to is not running, and say
+        // exactly what to start. Runs on load and whenever the URL changes.
+        const banner = $("backend-warning");
+        const base = ($("url").value || "").trim().replace(/\/+$/, "");
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 5000);
+        try {
+          const response = await fetch(base + "/health", { signal: ctrl.signal });
+          if (!response.ok) throw new Error("HTTP " + response.status);
+          banner.hidden = true;
+        } catch (error) {
+          banner.innerHTML =
+            "Gateway at <code>" + escapeHtml(base) + "</code> is not reachable. " +
+            "Start it with <code>docker compose -f deploy/compose.yaml up -d api</code> " +
+            "(and serve these demos with <code>./scripts/serve-demos.sh</code>).";
+          banner.hidden = false;
+        } finally {
+          clearTimeout(timer);
+        }
       }
 
       function pushEvent(text) {
@@ -390,6 +430,8 @@
         $("stop").disabled = true;
       }
 
+      $("url").addEventListener("change", checkBackend);
+      checkBackend();
       $("start").addEventListener("click", start);
       $("stop").addEventListener("click", () => stop(false));
     </script>

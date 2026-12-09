@@ -79,7 +79,7 @@ docker compose -f deploy/compose.yaml logs -f vllm api admin
 - Gateway health/readiness: `curl localhost:8100/health`, `curl localhost:8100/ready`.
 - Dashboard: `http://localhost:8101` — models, metrics, logs, and one-click
   engine switches (STT ↔ TTS engines reload independently).
-- Demos: `python -m http.server 5173 -d examples/browser`, then open
+- Demos: `./scripts/serve-demos.sh`, then open
   `http://localhost:5173/agent.html`, press Talk and speak (needs
   `OPENAI_API_KEY` plus both engines running).
 - Transcribe a file:
