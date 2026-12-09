@@ -1,0 +1,29 @@
+{
+  "base_url": "http://127.0.0.1:8016",
+  "voice": "hf://kyutai/tts-voices/vctk/p228_023_enhanced.wav",
+  "summaries": [
+    {
+      "concurrency": 1,
+      "ok": 1,
+      "requests": 1,
+      "req_per_second": 2.4116584547702913,
+      "rtf": 5.595047615067075,
+      "ttfa_p50_ms": 56.366454999079,
+      "ttfa_p95_ms": 56.366454999079,
+      "latency_p50_ms": 414.5998829990276,
+      "latency_p95_ms": 414.5998829990276
+    }
+  ],
+  "requests": [
+    {
+      "text_key": "short",
+      "concurrency": 1,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 56.366454999079,
+      "total_ms": 414.5998829990276,
+      "audio_seconds": 2.32,
+      "realtime_factor": 5.595756523658839
+    }
+  ]
+}

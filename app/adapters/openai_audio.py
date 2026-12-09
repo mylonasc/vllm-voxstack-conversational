@@ -68,6 +68,7 @@ class OpenAITranscriptionsSTT:
         sample_rate: int = SAMPLE_RATE,
         language: str | None = None,
         prompt: str | None = None,
+        **extra: str,
     ) -> TranscriptionResult:
         from app.adapters.audio import resample_mono
 
@@ -78,6 +79,7 @@ class OpenAITranscriptionsSTT:
             data["language"] = language
         if prompt:
             data["prompt"] = prompt
+        data.update(extra)
         files = {"file": ("audio.pcm", audio, "audio/x-pcm")}
 
         client = self._client or httpx.AsyncClient()
