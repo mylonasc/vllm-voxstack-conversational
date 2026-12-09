@@ -1,0 +1,8 @@
+{
+  "block_seconds": 2.0,
+  "clips": 42,
+  "time_to_first_partial_p50_ms": 8.375817000342067,
+  "time_to_first_partial_p95_ms": 14.725158503279085,
+  "full_decode_overall_wer": 0.10540540540540541,
+  "full_decode_overall_cer": 0.020842379504993486
+}
