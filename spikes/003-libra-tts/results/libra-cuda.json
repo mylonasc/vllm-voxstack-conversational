@@ -1,0 +1,311 @@
+{
+  "base_url": "http://127.0.0.1:8005",
+  "voice": "nina",
+  "summaries": [
+    {
+      "concurrency": 1,
+      "ok": 9,
+      "requests": 9,
+      "req_per_second": 1.2429332446891557,
+      "rtf": 12.396187560366513,
+      "ttfa_p50_ms": 746.2727530000848,
+      "ttfa_p95_ms": 1407.3719509964576,
+      "latency_p50_ms": 749.2032700029085,
+      "latency_p95_ms": 1417.8493423969485
+    },
+    {
+      "concurrency": 2,
+      "ok": 1,
+      "requests": 9,
+      "req_per_second": 0.2361608636907485,
+      "rtf": 4.2508955464334734,
+      "ttfa_p50_ms": 1332.121974999609,
+      "ttfa_p95_ms": 1332.121974999609,
+      "latency_p50_ms": 1340.0002359994687,
+      "latency_p95_ms": 1340.0002359994687
+    },
+    {
+      "concurrency": 4,
+      "ok": 1,
+      "requests": 9,
+      "req_per_second": 0.2171254065334156,
+      "rtf": 3.908257317601481,
+      "ttfa_p50_ms": 1374.1223469987744,
+      "ttfa_p95_ms": 1374.1223469987744,
+      "latency_p50_ms": 1381.05685699702,
+      "latency_p95_ms": 1381.05685699702
+    }
+  ],
+  "requests": [
+    {
+      "text_key": "short",
+      "concurrency": 1,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 204.61185299791396,
+      "total_ms": 205.7949890004238,
+      "audio_seconds": 2.72,
+      "realtime_factor": 13.217037077585978
+    },
+    {
+      "text_key": "medium",
+      "concurrency": 1,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 745.5013400031021,
+      "total_ms": 749.2032700029085,
+      "audio_seconds": 9.2,
+      "realtime_factor": 12.27971148599536
+    },
+    {
+      "text_key": "long",
+      "concurrency": 1,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 1374.9616599961882,
+      "total_ms": 1385.0469589960994,
+      "audio_seconds": 18.0,
+      "realtime_factor": 12.995949258678305
+    },
+    {
+      "text_key": "short",
+      "concurrency": 1,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 278.8118120006402,
+      "total_ms": 279.76417900208617,
+      "audio_seconds": 2.72,
+      "realtime_factor": 9.722474155562702
+    },
+    {
+      "text_key": "medium",
+      "concurrency": 1,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 751.0345029950258,
+      "total_ms": 755.0231389977853,
+      "audio_seconds": 9.2,
+      "realtime_factor": 12.185057019857753
+    },
+    {
+      "text_key": "long",
+      "concurrency": 1,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 1427.6246149966028,
+      "total_ms": 1439.7175979975145,
+      "audio_seconds": 18.0,
+      "realtime_factor": 12.502451887117292
+    },
+    {
+      "text_key": "short",
+      "concurrency": 1,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 292.8779610010679,
+      "total_ms": 293.7516300007701,
+      "audio_seconds": 2.72,
+      "realtime_factor": 9.259523087558254
+    },
+    {
+      "text_key": "medium",
+      "concurrency": 1,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 746.2727530000848,
+      "total_ms": 748.9765730060753,
+      "audio_seconds": 9.2,
+      "realtime_factor": 12.283428256073602
+    },
+    {
+      "text_key": "long",
+      "concurrency": 1,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 1376.9929549962399,
+      "total_ms": 1383.487127997796,
+      "audio_seconds": 18.0,
+      "realtime_factor": 13.010601714849258
+    },
+    {
+      "text_key": "short",
+      "concurrency": 2,
+      "ok": false,
+      "error": "HTTP 500: b'{\"error\": \"AcceleratorError: CUDA error: operation failed due to a previous error during capture\\\\nSearch for `cudaErrorStreamCaptureInvalidated\\' in https://docs.nvidia.com/cuda/cuda-runtime-api/group_'",
+      "first_audio_ms": null,
+      "total_ms": null,
+      "audio_seconds": null,
+      "realtime_factor": null
+    },
+    {
+      "text_key": "medium",
+      "concurrency": 2,
+      "ok": false,
+      "error": "HTTP 500: b'{\"error\": \"AcceleratorError: CUDA error: operation not permitted when stream is capturing\\\\nSearch for `cudaErrorStreamCaptureUnsupported\\' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART'",
+      "first_audio_ms": null,
+      "total_ms": null,
+      "audio_seconds": null,
+      "realtime_factor": null
+    },
+    {
+      "text_key": "long",
+      "concurrency": 2,
+      "ok": false,
+      "error": "HTTP 500: b'{\"error\": \"AcceleratorError: CUDA error: operation not permitted when stream is capturing\\\\nSearch for `cudaErrorStreamCaptureUnsupported\\' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART'",
+      "first_audio_ms": null,
+      "total_ms": null,
+      "audio_seconds": null,
+      "realtime_factor": null
+    },
+    {
+      "text_key": "short",
+      "concurrency": 2,
+      "ok": false,
+      "error": "HTTP 500: b'{\"error\": \"AcceleratorError: CUDA error: operation failed due to a previous error during capture\\\\nSearch for `cudaErrorStreamCaptureInvalidated\\' in https://docs.nvidia.com/cuda/cuda-runtime-api/group_'",
+      "first_audio_ms": null,
+      "total_ms": null,
+      "audio_seconds": null,
+      "realtime_factor": null
+    },
+    {
+      "text_key": "medium",
+      "concurrency": 2,
+      "ok": false,
+      "error": "HTTP 500: b'{\"error\": \"AcceleratorError: CUDA error: operation failed due to a previous error during capture\\\\nSearch for `cudaErrorStreamCaptureInvalidated\\' in https://docs.nvidia.com/cuda/cuda-runtime-api/group_'",
+      "first_audio_ms": null,
+      "total_ms": null,
+      "audio_seconds": null,
+      "realtime_factor": null
+    },
+    {
+      "text_key": "long",
+      "concurrency": 2,
+      "ok": false,
+      "error": "HTTP 500: b'{\"error\": \"AcceleratorError: CUDA error: operation not permitted when stream is capturing\\\\nSearch for `cudaErrorStreamCaptureUnsupported\\' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART'",
+      "first_audio_ms": null,
+      "total_ms": null,
+      "audio_seconds": null,
+      "realtime_factor": null
+    },
+    {
+      "text_key": "short",
+      "concurrency": 2,
+      "ok": false,
+      "error": "HTTP 500: b'{\"error\": \"AcceleratorError: CUDA error: operation not permitted when stream is capturing\\\\nSearch for `cudaErrorStreamCaptureUnsupported\\' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART'",
+      "first_audio_ms": null,
+      "total_ms": null,
+      "audio_seconds": null,
+      "realtime_factor": null
+    },
+    {
+      "text_key": "medium",
+      "concurrency": 2,
+      "ok": false,
+      "error": "HTTP 500: b'{\"error\": \"AcceleratorError: CUDA error: operation not permitted when stream is capturing\\\\nSearch for `cudaErrorStreamCaptureUnsupported\\' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART'",
+      "first_audio_ms": null,
+      "total_ms": null,
+      "audio_seconds": null,
+      "realtime_factor": null
+    },
+    {
+      "text_key": "long",
+      "concurrency": 2,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 1332.121974999609,
+      "total_ms": 1340.0002359994687,
+      "audio_seconds": 18.0,
+      "realtime_factor": 13.43283345511824
+    },
+    {
+      "text_key": "short",
+      "concurrency": 4,
+      "ok": false,
+      "error": "HTTP 500: b'{\"error\": \"AcceleratorError: CUDA error: operation not permitted when stream is capturing\\\\nSearch for `cudaErrorStreamCaptureUnsupported\\' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART'",
+      "first_audio_ms": null,
+      "total_ms": null,
+      "audio_seconds": null,
+      "realtime_factor": null
+    },
+    {
+      "text_key": "medium",
+      "concurrency": 4,
+      "ok": false,
+      "error": "HTTP 500: b'{\"error\": \"AcceleratorError: CUDA error: operation failed due to a previous error during capture\\\\nSearch for `cudaErrorStreamCaptureInvalidated\\' in https://docs.nvidia.com/cuda/cuda-runtime-api/group_'",
+      "first_audio_ms": null,
+      "total_ms": null,
+      "audio_seconds": null,
+      "realtime_factor": null
+    },
+    {
+      "text_key": "long",
+      "concurrency": 4,
+      "ok": false,
+      "error": "HTTP 500: b'{\"error\": \"AcceleratorError: CUDA error: operation not permitted when stream is capturing\\\\nSearch for `cudaErrorStreamCaptureUnsupported\\' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART'",
+      "first_audio_ms": null,
+      "total_ms": null,
+      "audio_seconds": null,
+      "realtime_factor": null
+    },
+    {
+      "text_key": "short",
+      "concurrency": 4,
+      "ok": false,
+      "error": "HTTP 500: b'{\"error\": \"AcceleratorError: CUDA error: operation failed due to a previous error during capture\\\\nSearch for `cudaErrorStreamCaptureInvalidated\\' in https://docs.nvidia.com/cuda/cuda-runtime-api/group_'",
+      "first_audio_ms": null,
+      "total_ms": null,
+      "audio_seconds": null,
+      "realtime_factor": null
+    },
+    {
+      "text_key": "medium",
+      "concurrency": 4,
+      "ok": false,
+      "error": "HTTP 500: b'{\"error\": \"AcceleratorError: CUDA error: operation would make the legacy stream depend on a capturing blocking stream\\\\nSearch for `cudaErrorStreamCaptureImplicit\\' in https://docs.nvidia.com/cuda/cuda-'",
+      "first_audio_ms": null,
+      "total_ms": null,
+      "audio_seconds": null,
+      "realtime_factor": null
+    },
+    {
+      "text_key": "long",
+      "concurrency": 4,
+      "ok": false,
+      "error": "HTTP 500: b'{\"error\": \"AcceleratorError: CUDA error: operation not permitted when stream is capturing\\\\nSearch for `cudaErrorStreamCaptureUnsupported\\' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART'",
+      "first_audio_ms": null,
+      "total_ms": null,
+      "audio_seconds": null,
+      "realtime_factor": null
+    },
+    {
+      "text_key": "short",
+      "concurrency": 4,
+      "ok": false,
+      "error": "HTTP 500: b'{\"error\": \"AcceleratorError: CUDA error: operation failed due to a previous error during capture\\\\nSearch for `cudaErrorStreamCaptureInvalidated\\' in https://docs.nvidia.com/cuda/cuda-runtime-api/group_'",
+      "first_audio_ms": null,
+      "total_ms": null,
+      "audio_seconds": null,
+      "realtime_factor": null
+    },
+    {
+      "text_key": "medium",
+      "concurrency": 4,
+      "ok": false,
+      "error": "HTTP 500: b'{\"error\": \"AcceleratorError: CUDA error: operation failed due to a previous error during capture\\\\nSearch for `cudaErrorStreamCaptureInvalidated\\' in https://docs.nvidia.com/cuda/cuda-runtime-api/group_'",
+      "first_audio_ms": null,
+      "total_ms": null,
+      "audio_seconds": null,
+      "realtime_factor": null
+    },
+    {
+      "text_key": "long",
+      "concurrency": 4,
+      "ok": true,
+      "error": null,
+      "first_audio_ms": 1374.1223469987744,
+      "total_ms": 1381.05685699702,
+      "audio_seconds": 18.0,
+      "realtime_factor": 13.033496708556466
+    }
+  ]
+}
