@@ -178,6 +178,14 @@ Open <http://localhost:8101> after `docker compose -f deploy/compose.yaml up`. T
   model is not compatible with this gateway's realtime or TTS paths;
 - a custom-model load form (max model length, KV-cache bytes, GPU memory
   utilisation, extra `vllm serve` flags) and the live vLLM log.
+- a **Demos & pipeline** card linking the full interactive loop and its
+  stages: the voice agent pipeline (microphone → gateway STT → LLM →
+  gateway TTS → speaker), the standalone STT/TTS browser demos, and the
+  gateway API docs. Serve the demos with
+  `python -m http.server 5173 -d examples/browser`, then open them from the
+  dashboard. The linked URLs come from `GATEWAY_PUBLIC_URL`,
+  `AGENT_PUBLIC_URL` and `DEMOS_PUBLIC_URL` (unset `DEMOS_PUBLIC_URL` to
+  hide the demo links).
 - a family selector on the load form (auto/voxtral/qwen3-tts); the
   supervisor picks the standard or vLLM-Omni runtime flags accordingly;
 - an engine selector on the load form (STT vs TTS) plus a TTS engine
@@ -378,6 +386,9 @@ These configure the `admin` container.
 | `ADMIN_REQUEST_TIMEOUT` | `10` | Timeout for status/log reads (seconds) |
 | `ADMIN_CONTROL_TIMEOUT` | `90` | Timeout for load/unload/restart calls (seconds) |
 | `ADMIN_LOGS_DEFAULT_LINES` | `200` | Default log tail length |
+| `GATEWAY_PUBLIC_URL` | `http://127.0.0.1:8100` | Browser-reachable gateway URL for dashboard links |
+| `AGENT_PUBLIC_URL` | `http://127.0.0.1:8103` | Browser-reachable voice-agent URL for dashboard links |
+| `DEMOS_PUBLIC_URL` | `http://127.0.0.1:5173` | Standalone demo server URL; unset hides demo links |
 
 ### vLLM supervisor
 

@@ -222,6 +222,11 @@ code {
   cursor: not-allowed;
 }
 
+a.btn {
+  display: inline-block;
+  text-decoration: none;
+}
+
 .btn-primary {
   background: linear-gradient(135deg, var(--accent), var(--accent-strong));
   border-color: transparent;

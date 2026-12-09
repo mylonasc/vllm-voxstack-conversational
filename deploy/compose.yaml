@@ -218,6 +218,12 @@ services:
       REQUEST_TIMEOUT: ${ADMIN_REQUEST_TIMEOUT:-10}
       CONTROL_TIMEOUT: ${ADMIN_CONTROL_TIMEOUT:-90}
       LOGS_DEFAULT_LINES: ${ADMIN_LOGS_DEFAULT_LINES:-200}
+      # Browser-reachable URLs rendered as links in the dashboard's
+      # "Demos & pipeline" card. The `-` (not `:-`) default keeps an
+      # explicitly emptied DEMOS_PUBLIC_URL empty so demo links hide.
+      GATEWAY_PUBLIC_URL: ${GATEWAY_PUBLIC_URL:-http://127.0.0.1:8100}
+      AGENT_PUBLIC_URL: ${AGENT_PUBLIC_URL:-http://127.0.0.1:8103}
+      DEMOS_PUBLIC_URL: ${DEMOS_PUBLIC_URL-http://127.0.0.1:5173}
     ports:
       # Bind to localhost by default; set ADMIN_BIND=0.0.0.0 to expose it.
       - "${ADMIN_BIND:-127.0.0.1}:8101:8101"

@@ -8,7 +8,7 @@ Public surface:
 
 * ``GET  /``                     static dashboard
 * ``GET  /health``               liveness
-* ``GET  /api/info``             service metadata (no auth)
+* ``GET  /api/info``             service metadata + demo links (no auth)
 * ``GET  /api/status``           supervisor state + vLLM models/metrics
 * ``GET  /api/logs``             tail of the vLLM process log
 * ``GET  /api/catalog``          curated multi-model catalog
@@ -65,6 +65,32 @@ def _detail(response: httpx.Response) -> str:
         return str(payload["detail"])
     text = response.text.strip()
     return text[:500] if text else response.reason_phrase
+
+
+def public_links(settings: AdminSettings) -> dict[str, str]:
+    """Browser-reachable entry points rendered by the dashboard.
+
+    The full interactive pipeline is the voice agent (microphone -> gateway
+    STT -> LLM -> gateway TTS -> speaker); the gateway docs and the
+    standalone STT/TTS demos expose its individual stages for testing.
+    """
+
+    links = {
+        "gateway_docs": f"{settings.gateway_public_url}/docs",
+        "gateway_health": f"{settings.gateway_public_url}/health",
+        "agent_health": f"{settings.agent_public_url}/health",
+    }
+    if settings.demos_public_url:
+        demos = settings.demos_public_url
+        links.update(
+            {
+                # The full modular pipeline: agent service + browser client.
+                "agent_pipeline": f"{demos}/agent.html",
+                "stt_demo": f"{demos}/index.html",
+                "tts_demo": f"{demos}/tts.html",
+            }
+        )
+    return links
 
 
 async def _get(
@@ -154,6 +180,7 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
             "service": current.app_name,
             "version": __version__,
             "auth_required": bool(current.admin_api_key),
+            "links": public_links(current),
         }
 
     # ------------------------------------------------------------------

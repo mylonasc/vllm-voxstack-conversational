@@ -50,6 +50,17 @@ class AdminSettings(BaseSettings):
     # Optional second vLLM server (dedicated TTS engine).
     vllm_tts_url: str | None = None
 
+    # ------------------------------------------------------------------
+    # Public links (dashboard "Demos & pipeline" card)
+    # ------------------------------------------------------------------
+    # Browser-reachable base URLs for the gateway, the voice agent and the
+    # standalone browser demos. These are only rendered as links in the
+    # dashboard; the admin service itself never calls them. Empty (or unset
+    # demos) hides the corresponding links.
+    gateway_public_url: str = "http://127.0.0.1:8100"
+    agent_public_url: str = "http://127.0.0.1:8103"
+    demos_public_url: str | None = "http://127.0.0.1:5173"
+
     # Status reads should be fast; control calls may involve stopping a model.
     request_timeout: float = Field(default=10.0, gt=0)
     control_timeout: float = Field(default=60.0, gt=0)
@@ -63,6 +74,14 @@ class AdminSettings(BaseSettings):
         if not value:
             raise ValueError("upstream URLs must not be empty")
         return value
+
+    @field_validator("gateway_public_url", "agent_public_url", "demos_public_url")
+    @classmethod
+    def _strip_public_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip().rstrip("/")
+        return value or None
 
     @field_validator("log_level")
     @classmethod
