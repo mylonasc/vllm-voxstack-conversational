@@ -10,7 +10,8 @@ SSE endpoint around it.
 - **Voices:** `nina, sofia, aliya, maya, omar, jon, bob, sam`; no cloning.
 - **Concurrency:** CUDA graphs are not thread-safe — **single-lane**
   (lock + bounded queue, never threads).
-- **Serving:** custom SSE server (spike 003).
+- **Serving:** `engines/libra-tts/Dockerfile` (`LIBRA_BACKEND=cuda|onnx`;
+  lock-serialized, scale by replicas).
 - **Adapter:** `libra-tts` (`app/adapters/libra.py`).
 - **License:** Apache-2.0.
 - **Evidence:** spike 003.

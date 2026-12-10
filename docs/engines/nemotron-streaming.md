@@ -12,7 +12,8 @@ NVIDIA 0.6B FastConformer-RNNT with an inference-time streaming knob
 - **Compatibility (rejected pairing):** the only published GGUF is unloadable
   (`joint.out.bias` missing vs the available runtime). Quant artifacts must
   validate per runtime.
-- **Serving:** custom transformers server (`spikes/007-nemotron-stt/server.py`).
+- **Serving:** `engines/nemotron-streaming/Dockerfile` (transformers,
+  `DEVICE=cuda|cpu`; lock-serialized, scale by replicas).
 - **Adapter:** `nemotron-streaming` (`app/adapters/nemotron.py`).
 - **License:** NVIDIA Open Model License (commercially usable per the card).
 - **Evidence:** spike 007.

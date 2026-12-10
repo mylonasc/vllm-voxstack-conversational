@@ -258,6 +258,21 @@ references images, not build logic:
 - Conformance (`EIFN-03` remote lane) runs the same suite against any image
   with only a URL change.
 
+**Device policy (single shared GPU: RTX 4090 24 GB).** vLLM is GPU-only, so
+device choice lives at the image level, selected by environment, not by code:
+
+- Transformers servers (Granite, Qwen3-ASR, Nemotron) ship one CUDA-capable
+  image each (`engines/<family>/Dockerfile`, torch CUDA build with CPU
+  fallback) and pick device via `DEVICE=cuda|cpu` (`float32` with `cpu`).
+- Libra picks `LIBRA_BACKEND=cuda|onnx`; Pocket and faster-whisper are
+  CPU-first with an opt-in CUDA path.
+- The compose base runs exactly the two sized vLLM services (0.60 / 0.18 GPU
+  utilization, one model per process). On-demand GPU servers (Nemotron,
+  Qwen3-ASR, Granite-cuda, Libra-cuda, Cohere swap-in) start per task with
+  `--gpus` and stop after — never alongside both vLLM services on 24 GB.
+- The nightly (`EIFN-09`) certifies engines strictly sequentially for the
+  same reason. Device per engine is recorded in `engines/README.md`.
+
 ### 4.7 Multimodal audio-in (reserved contract)
 
 `POST /v1/chat/completions` accepts audio input parts alongside text for
