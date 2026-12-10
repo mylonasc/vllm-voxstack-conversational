@@ -21,7 +21,12 @@ from collections.abc import AsyncIterator
 
 import httpx
 
-from app.adapters.base import BackendError, SynthesisChunk
+from app.adapters.base import (
+    BackendError,
+    CapabilityRecord,
+    SynthesisChunk,
+    validate_extras,
+)
 
 LIBRA_VOICES = ("nina", "sofia", "aliya", "maya", "omar", "jon", "bob", "sam")
 
@@ -52,6 +57,26 @@ class LibraTTSAdapter:
     def _headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self._api_key}"} if self._api_key else {}
 
+    def capabilities(self) -> CapabilityRecord:
+        return CapabilityRecord(
+            id=f"libra/{self._model}",
+            tasks=("synthesize",),
+            input_streaming="complete",
+            output_streaming="delivery-chunked",
+            partials="none",
+            turn_ownership="external",
+            concurrency="single-lane",
+            queue_depth=4,
+            transports=("http",),
+            voices=self.voices,
+            voice_ref_kinds=("name",),
+            license="apache-2.0",
+            extras=("style",),
+        )
+
+    async def warm(self) -> None:
+        return None
+
     async def synthesize(
         self,
         text: str,
@@ -60,6 +85,7 @@ class LibraTTSAdapter:
         language: str | None = None,
         extras: dict | None = None,
     ) -> AsyncIterator[SynthesisChunk]:
+        validate_extras(self.capabilities().extras, extras, what="libra synthesis")
         payload: dict = {
             "model": self._model,
             "input": text,

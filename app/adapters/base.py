@@ -9,6 +9,7 @@ engine wire directly.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -55,6 +56,30 @@ class BackendError(RuntimeError):
         self.code = code
         self.retryable = retryable
         self.upstream_status = upstream_status
+
+
+def validate_extras(
+    declared: tuple[str, ...] | list[str],
+    extras: Mapping[str, Any] | None,
+    *,
+    what: str = "request",
+) -> None:
+    """Reject undeclared engine-specific fields before dispatch.
+
+    Unknown-and-undeclared → ``BackendError(unsupported_capability)`` (HTTP
+    422 at the gateway). This is the reference implementation; every adapter
+    calls it at the top of ``transcribe``/``synthesize``/``open_stream``.
+    """
+    if not extras:
+        return
+    allowed = set(declared)
+    unknown = [k for k in extras if k not in allowed]
+    if unknown:
+        raise BackendError(
+            f"{what} declares no support for extras: {', '.join(sorted(unknown))}",
+            code="unsupported_capability",
+            retryable=False,
+        )
 
 
 @dataclass(frozen=True)
