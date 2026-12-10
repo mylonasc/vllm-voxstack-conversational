@@ -14,8 +14,10 @@ from __future__ import annotations
 import io
 import logging
 import struct
+import time
 import wave
 from collections.abc import AsyncGenerator
+from contextlib import suppress
 
 import httpx
 from pipecat.frames.frames import (
@@ -33,6 +35,24 @@ from pipecat.utils.time import time_now_iso8601
 from .config import AgentSettings
 
 logger = logging.getLogger(__name__)
+
+
+def _describe_error(exc: BaseException) -> str:
+    """One-line error description, including upstream status/body when present.
+
+    Transport-only messages (``ConnectError ...``) hide *what* the upstream
+    rejected; the status code and body snippet are what operators need to
+    tell a dead engine from a bad request.
+    """
+
+    response = getattr(exc, "response", None)
+    status = getattr(response, "status_code", None)
+    if response is None or status is None:
+        return f"{type(exc).__name__}: {exc}"
+    with suppress(Exception):
+        body = str(response.text)[:300]
+        return f"HTTP {status}: {body!r} ({type(exc).__name__})"
+    return f"HTTP {status}: <unreadable body> ({type(exc).__name__})"
 
 
 def _stereo_to_mono(frames: bytes) -> bytes:
@@ -102,6 +122,14 @@ class VoxStackSTTService(SegmentedSTTService):
             data["model"] = settings.stt_model
         if settings.stt_language:
             data["language"] = settings.stt_language
+        audio_seconds = len(audio) / 2 / 16000
+        logger.debug(
+            "STT request: model=%s language=%s audio=%.1fs",
+            data.get("model") or "<engine default>",
+            data.get("language") or "<auto>",
+            audio_seconds,
+        )
+        started = time.perf_counter()
         try:
             response = await self._client.post(
                 settings.stt_url,
@@ -112,9 +140,19 @@ class VoxStackSTTService(SegmentedSTTService):
             response.raise_for_status()
             text = str(response.json().get("text", ""))
         except Exception as exc:
-            logger.warning("VoxStack STT request failed: %s", exc)
+            logger.warning(
+                "STT request failed (model=%s audio=%.1fs): %s",
+                data.get("model") or "<engine default>",
+                audio_seconds,
+                _describe_error(exc),
+            )
             yield None
             return
+        logger.debug(
+            "STT done: chars=%d in %.0fms",
+            len(text),
+            (time.perf_counter() - started) * 1000,
+        )
         if text.strip():
             yield TranscriptionFrame(
                 text=text.strip(),
@@ -148,6 +186,13 @@ class VoxStackTTSService(TTSService):
             body["model"] = settings.tts_model
         if settings.tts_language:
             body["language"] = settings.tts_language
+        logger.debug(
+            "TTS request: model=%s voice=%s chars=%d",
+            body.get("model") or "<engine default>",
+            settings.tts_voice,
+            len(text),
+        )
+        started = time.perf_counter()
         try:
             response = await self._client.post(
                 settings.tts_url,
@@ -157,9 +202,21 @@ class VoxStackTTSService(TTSService):
             response.raise_for_status()
             pcm, rate = decode_wav_pcm(response.content)
         except Exception as exc:
-            logger.warning("VoxStack TTS request failed: %s", exc)
+            logger.warning(
+                "TTS request failed (model=%s voice=%s chars=%d): %s",
+                body.get("model") or "<engine default>",
+                settings.tts_voice,
+                len(text),
+                _describe_error(exc),
+            )
             yield None
             return
+        logger.debug(
+            "TTS done: audio=%.1fs @%dHz in %.0fms",
+            len(pcm) / 2 / rate if rate else 0,
+            rate,
+            (time.perf_counter() - started) * 1000,
+        )
         # The base class resamples to the service rate when it differs.
         yield TTSAudioRawFrame(
             audio=pcm, sample_rate=rate, num_channels=1, context_id=context_id

@@ -197,3 +197,47 @@ def test_agent_settings_urls() -> None:
     settings = make_settings(gateway_base_url="http://api:8100/")
     assert settings.stt_url == "http://api:8100/v1/audio/transcriptions"
     assert settings.tts_url == "http://api:8100/v1/audio/speech"
+
+
+def test_stt_failure_log_names_status_and_body(caplog) -> None:
+    import asyncio
+    import logging
+
+    from agent.services import VoxStackSTTService
+
+    async def run() -> None:
+        service = VoxStackSTTService(make_settings())
+        service._client = FakeGateway(
+            gateway_response(503, json={"detail": "engine overloaded"})
+        )
+        return await collect(service.run_stt(make_wav()))
+
+    with caplog.at_level(logging.WARNING, logger="agent.services"):
+        assert asyncio.run(run()) == [None]
+    assert any(
+        "503" in record.message and "engine overloaded" in record.message
+        for record in caplog.records
+    )
+
+
+def test_tts_failure_log_names_status_and_body(caplog) -> None:
+    import asyncio
+    import logging
+
+    from agent.services import VoxStackTTSService
+
+    async def run() -> None:
+        service = VoxStackTTSService(make_settings(tts_voice="Ryan"))
+        service._client = FakeGateway(
+            gateway_response(400, json={"message": "unknown voice 'Ryan'"})
+        )
+        return await collect(service.run_tts("hello", "ctx"))
+
+    with caplog.at_level(logging.WARNING, logger="agent.services"):
+        assert asyncio.run(run()) == [None]
+    assert any(
+        "400" in record.message
+        and "unknown voice" in record.message
+        and "Ryan" in record.message
+        for record in caplog.records
+    )

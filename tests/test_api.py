@@ -379,6 +379,36 @@ def test_tts_model_prefers_tts_state_file(make_client, tmp_path) -> None:
     assert fake.calls[0]["json"]["model"] == "org/tts-model"
 
 
+def test_tts_upstream_error_is_logged_with_body(make_client, fake_vllm, caplog) -> None:
+    import logging
+
+    class _ErrorTTSResponse:
+        status_code = 400
+        content = b'{"message": "talk too fast"}'
+        headers = {"content-type": "application/json"}
+
+    class _FailingTTSClient(_FakeTTSClient):
+        async def post(self, url, *, headers=None, json=None, timeout=None):
+            self.calls.append({"url": url, "json": json})
+            return _ErrorTTSResponse()
+
+    client = make_client()
+    client.app.state.http_client = _FailingTTSClient()
+
+    with caplog.at_level(logging.WARNING, logger="app.main"):
+        response = client.post(
+            "/v1/audio/speech",
+            json={"input": "Hello world", "voice": "ryan"},
+        )
+
+    assert response.status_code == 400
+    assert b"talk too fast" in response.content
+    assert any(
+        "400" in record.message and "talk too fast" in record.message
+        for record in caplog.records
+    )
+
+
 def test_tts_streams_upstream_sse_when_requested(make_client, fake_vllm) -> None:
     client = make_client()
     fake = _FakeTTSStreamClient(
