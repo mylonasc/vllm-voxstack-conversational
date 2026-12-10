@@ -8,6 +8,11 @@ This document distills what seven benchmark spikes (001–007) taught us about
 real models, proposes concrete interface shapes, and records where the proposal
 is deliberately incomplete (notably fused LLM/STT models such as Gemma 4 E2B).
 
+It covers three boundaries, which stay deliberately distinct: the **engine
+edge** (agent ↔ model container; our contracts, §3), the **client edge**
+(client ↔ agent; RTVI, §4.1), and the **intra-pipeline edge** (model ↔ model;
+RCS, §4.2).
+
 ## 1. Why unification, why now
 
 Every spike that produced a usable result ended in the same place: a model
@@ -153,7 +158,8 @@ timestamps only when the backend supports them.
 Rationale: this shape already absorbed Cohere, Granite, Qwen3-ASR and
 Nemotron-offline with zero friction, and Pipecat's `OpenAISTTService`
 speaks it natively. Keep it stateless and cacheable; keep streaming knobs
-out of it.
+out of it. Optional `perception` (tone, speech rate) is carried per RCS
+(§4.2), not folded into `text`.
 
 ### 3.2 Synthesize (TTS, buffered + streaming)
 
@@ -170,6 +176,10 @@ out of it.
   the `clone:<id>` form minted by `POST /v1/voices` (multipart audio upload;
   400 when cloning is disabled or the sample is undecodable). There is no
   OpenAI field for this; the side channel is part of the contract.
+- `input` may contain RCS expression tags (`<<warm>>`, `[[laugh]]`,
+  `[[pause 600]]`, `^^stress^^`). A backend that cannot perform a tag must
+  strip it and speak the words — never fail (§4.2). `style?` is retained as
+  a coarse OpenAI-compatible alias only; RCS is the richer path.
 
 ### 3.3 Realtime (streaming, both directions)
 
@@ -228,6 +238,89 @@ mirrors that on the serving side:
   lands; Cohere/Granite/Libra indefinitely), our thin clients remain the
   integration, speaking exactly the contracts above.
 
+Pipecat's client side is not the only standardized edge, though. Two
+boundaries we had not named yet sit on either side of the agent, and neither
+is a substitute for the engine contracts above.
+
+### 4.1 The client edge: RTVI is not OpenAI Realtime
+
+**They are different layers and different peers.** OpenAI Realtime is a
+*model-side* protocol: a session where audio flows in and audio (plus
+transcripts, tool calls, turn events) flows out, terminating at a speech
+model or an engine wrapping one. RTVI (Real-Time Voice Interface, currently
+2.4.0 with Pipecat 1.17) is a *client↔agent* protocol: it connects a browser
+or mobile app to the Pipecat server and carries UI-facing state — handshake
+and capabilities, who is speaking, user/bot transcriptions, LLM and TTS
+lifecycle, function calls, interruptions, metrics, audio levels, and
+(2.4.0) Flows node entry. It says almost nothing about how a model is
+invoked; `voice`, `language`, `response_format` and `chunk_ms` have no place
+in it.
+
+Stacked, they compose cleanly:
+
+```
+browser ──RTVI (+ WebRTC or WS transport)──► agent (Pipecat) ──OpenAI-shaped contracts──► engines
+   ▲                                             ▲                                      ▲
+   └── chat UI, transcripts, interruptions        └── pipeline, VAD, turn-taking         └── transcribe / synthesize / realtime
+```
+
+Consequences worth acting on:
+
+- **Adopt RTVI for our demo UIs.** It is enabled by default in
+  `PipelineWorker` (`RTVIProcessor` + `RTVIObserver`), and `@pipecat-ai/*`
+  clients exist for browser/mobile. Our hand-rolled `/ws` demo JSON then
+  becomes unnecessary: transcript, bot-output with word-level
+  `spoken_progress`, interruption, metrics and audio levels all arrive as
+  standard messages, versioned.
+- **RTVI already has our capability-discovery idea at the client edge.**
+  `bot-ready` carries `capabilities` (`audio_in`, `audio_out`, `video_in`,
+  `screen_in`, `video_out`, `metrics`) since 2.2.0, so the UI can hide
+  controls the bot cannot serve. That is the same principle as our
+  `/v1/models` extension (§3.4), applied one boundary out — and it is the
+  pattern to copy rather than invent.
+- **Use its audio fallback, not a custom one.** For transports without a
+  media track, RTVI defines `raw-audio` / `raw-audio-batch` client messages:
+  base64 PCM16 with explicit `sampleRate` and `numChannels`. That is
+  materially the same payload our WS demo invented, now standardized — and
+  it accepts the same batching our eval harness uses.
+- **Do not let RTVI leak inward.** It is not a serving contract: it carries
+  *results* of STT/LLM/TTS, not their requests. A model container must never
+  be asked to speak RTVI. The boundary stays: RTVI outside the agent,
+  OpenAI-shaped contracts inside.
+- **For realtime output quality, RTVI is not the transport limiter.**
+  WebSocket + base64 is fine for a LAN demo but adds head-of-line and
+  encoding overhead; WebRTC transports are the production path. RTVI rides
+  on either unchanged, which is the point.
+
+### 4.2 The intra-pipeline edge: RCS, because text loses everything but words
+
+RCS (Real-time Context Standard, 0.1 alpha, implemented in Pipecat 1.15+ and
+surfaced to clients over RTVI 2.3+) standardizes what the models in the chain
+pass *between each other*: perception (tone, speech rate) from STT to LLM
+inline at the head of the user's message, and expression (delivery tags,
+sounds, pauses, stress) from LLM to TTS inline in the reply text. It exists
+precisely because a plain `{"text": "..."}` pipe discards how the user
+sounded and how the reply should be said — which is also why our synthesize
+contract's `style?` field was always too coarse.
+
+For this epic it changes two things, both small and additive:
+
+- **Transcribe gains an optional `perception` object** (`[{name, labels|value}]`
+  with declared vocabularies) instead of smuggling markup into `text`. A
+  backend with no acoustic classifier omits it; a downstream LLM simply sees
+  no prefix.
+- **Synthesize treats RCS markup as valid input** and declares which
+  deliveries/sounds it performs in its capability record
+  (`deliveries`, `sounds`, `pauses`, `emphasis`, `free_text`). Unknown tags
+  are stripped, never fatal — the same "declare, validate, don't 400 on
+  prose" rule as voices.
+
+Two cautions: RCS is 0.1 alpha and explicitly not backward compatible before
+1.0, so treat the markup as an adapter detail behind our models, not as our
+public schema; and RCS says nothing about *how* a declaration reaches the
+models — that wiring is ours to define (per-request header or capability
+fetch at session start).
+
 ## 5. Flexibility review: is this enough?
 
 Honest status: the batch transcribe + buffered/streaming TTS shapes are
@@ -240,7 +333,15 @@ could force a v2 — this is the review checklist, not a promise:
 - multi-turn audio context (does the session remember, or is each turn
   stateless?);
 - voice-cloning inputs beyond our upload-side-channel sketch;
-- timestamp granularity promises (10 ms vs. 80 ms heads differ by model).
+- timestamp granularity promises (10 ms vs. 80 ms heads differ by model);
+- RTVI adoption cost: our demo UI's audio path moves to a Pipecat client
+  transport (WebRTC or WS `raw-audio`), and the voice picker becomes a
+  `client-message` / runtime settings update rather than a URL parameter —
+  to be validated against Pipecat's client SDK before we commit;
+- RCS 0.1 is alpha and will break before 1.0; confirm our adapter boundary
+  keeps markup out of stored transcripts and out of the public schema;
+- whether RCS perception is worth producing at all on our engines (none has
+  a tone classifier today; adding one is a separate model, see §6).
 
 ## 6. The fused-LLM concern (e.g. Gemma 4 E2B and similar)
 
@@ -278,5 +379,10 @@ questions:
    through gateway edits.
 3. Migrate the spike servers onto the contracts verbatim (most already do),
    then the gateway and agent to capability-based routing/selection.
-4. Keep this document open until the first fused-model attempt (§6) either
+4. Replace the demo's custom WS JSON with RTVI (Pipecat client SDK or our
+   own thin client); keep our `?voice=`/`?model=` selection as a
+   `client-message` so it survives the switch.
+5. Add an RCS adapter at the agent's LLM→TTS and STT→LLM seams, off by
+   default until a backend actually declares deliveries.
+6. Keep this document open until the first fused-model attempt (§6) either
    confirms the shapes or forces v2.
