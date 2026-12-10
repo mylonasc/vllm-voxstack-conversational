@@ -185,6 +185,17 @@
             Agent URL
             <input id="url" value="http://localhost:8103" />
           </label>
+          <label>
+            Voice
+            <select id="voice">
+              <option value="">loading voices…</option>
+            </select>
+          </label>
+          <label id="record-wrap" hidden>
+            <span>&nbsp;</span>
+            <button id="record-voice" class="secondary" type="button">Clone voice from mic (5 s)</button>
+            <span id="record-status" class="note"></span>
+          </label>
         </div>
         <div class="actions">
           <button id="start">Talk</button>
@@ -502,7 +513,119 @@
         playCursor = now + buffer.duration;
       }
 
-      /* ---------- session ---------- */
+      /* ---------- voices ---------- */
+    async function loadVoices() {
+      // Dropdown from the agent catalog; the record button appears only when
+      // the deployment enables voice cloning for a cloning-capable engine.
+      const base = $("url").value.trim().replace(/\/+$/, "");
+      const select = $("voice");
+      const wrap = $("record-wrap");
+      try {
+        const response = await fetch(base + "/v1/voices");
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        const data = await response.json();
+        select.replaceChildren();
+        for (const name of data.voices || []) {
+          const option = document.createElement("option");
+          option.value = name;
+          option.textContent = name + (name === data.current ? " (default)" : "");
+          select.appendChild(option);
+        }
+        for (const clone of data.cloned || []) {
+          const option = document.createElement("option");
+          option.value = clone.voice;
+          option.textContent = `\u{1F3A4} ${clone.name} (${clone.seconds}s)`;
+          select.appendChild(option);
+        }
+        if (data.current) select.value = data.current;
+        wrap.hidden = !data.voice_cloning;
+      } catch (error) {
+        select.replaceChildren();
+        const option = document.createElement("option");
+        option.value = "";
+        option.textContent = "fixed voice (agent unreachable)";
+        select.appendChild(option);
+        wrap.hidden = true;
+      }
+    }
+
+    function encodeWav(samples, sampleRate) {
+      const buffer = new ArrayBuffer(44 + samples.length * 2);
+      const view = new DataView(buffer);
+      const writeString = (offset, text) => {
+        for (let i = 0; i < text.length; i++) view.setUint8(offset + i, text.charCodeAt(i));
+      };
+      writeString(0, "RIFF");
+      view.setUint32(4, 36 + samples.length * 2, true);
+      writeString(8, "WAVEfmt ");
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true);
+      view.setUint16(22, 1, true);
+      view.setUint32(24, sampleRate, true);
+      view.setUint32(28, sampleRate * 2, true);
+      view.setUint16(32, 2, true);
+      view.setUint16(34, 16, true);
+      writeString(36, "data");
+      view.setUint32(40, samples.length * 2, true);
+      for (let i = 0; i < samples.length; i++) {
+        const clamped = Math.max(-1, Math.min(1, samples[i]));
+        view.setInt16(44 + i * 2, Math.round(clamped * 32767), true);
+      }
+      return new Blob([buffer], { type: "audio/wav" });
+    }
+
+    async function recordClone() {
+      // Record ~5 s from the mic, upload as a clone sample, select it.
+      const status = $("record-status");
+      const button = $("record-voice");
+      button.disabled = true;
+      status.textContent = "recording — speak now…";
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const context = new AudioContext({ sampleRate: 16000 });
+        const source = context.createMediaStreamSource(stream);
+        const processor = context.createScriptProcessor(4096, 1, 1);
+        const chunks = [];
+        processor.onaudioprocess = (event) => {
+          chunks.push(new Float32Array(event.inputBuffer.getChannelData(0)));
+        };
+        source.connect(processor);
+        processor.connect(context.destination);
+        await new Promise((resolve) => setTimeout(resolve, 5000));
+        processor.disconnect();
+        source.disconnect();
+        stream.getTracks().forEach((track) => track.stop());
+        await context.close();
+        const total = chunks.reduce((n, c) => n + c.length, 0);
+        const pcm = new Float32Array(total);
+        let offset = 0;
+        for (const chunk of chunks) { pcm.set(chunk, offset); offset += chunk.length; }
+        const base = $("url").value.trim().replace(/\/+$/, "");
+        const form = new FormData();
+        form.append("file", encodeWav(pcm, 16000), "clone.wav");
+        form.append("name", "browser clone");
+        const response = await fetch(base + "/v1/voices", { method: "POST", body: form });
+        if (!response.ok) {
+          const detail = await response.text();
+          throw new Error(detail || ("HTTP " + response.status));
+        }
+        const descriptor = await response.json();
+        const select = $("voice");
+        const option = document.createElement("option");
+        option.value = descriptor.voice;
+        option.textContent = `\u{1F3A4} ${descriptor.name} (${descriptor.seconds}s)`;
+        select.appendChild(option);
+        select.value = descriptor.voice;
+        status.textContent = "voice ready — it applies to the next call.";
+      } catch (error) {
+        status.textContent = "recording failed: " + (error.message || error);
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    /* ---------- session ---------- */
+
       async function start() {
         stop(true);
         resetStages();
@@ -515,10 +638,12 @@
 
         const base = $("url").value.trim().replace(/\/+$/, "");
         sessionId = crypto.randomUUID();
+        const voice = $("voice") ? $("voice").value : "";
         const wsUrl =
           (base.startsWith("https") ? "wss" : "ws") +
           base.replace(/^https?/, "") +
-          `/ws?session=${encodeURIComponent(sessionId)}`;
+          `/ws?session=${encodeURIComponent(sessionId)}` +
+          (voice ? `&voice=${encodeURIComponent(voice)}` : "");
 
         setStatus("Requesting microphone");
         try {
@@ -610,8 +735,10 @@
         $("stop").disabled = true;
       }
 
-      $("url").addEventListener("change", checkBackend);
+      $("url").addEventListener("change", () => { checkBackend(); loadVoices(); });
+      $("record-voice").addEventListener("click", recordClone);
       checkBackend();
+      loadVoices();
       $("start").addEventListener("click", start);
       $("stop").addEventListener("click", () => stop(false));
     </script>

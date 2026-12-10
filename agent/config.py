@@ -51,6 +51,16 @@ class AgentSettings(BaseSettings):
     tts_language: str | None = None
     tts_timeout: float = Field(default=120.0, gt=0)
 
+    # Comma-separated fixed voice catalog offered by the UI dropdown. Must be
+    # voices the TTS engine actually serves (CustomVoice models ignore unknown
+    # names with a 400) — the dropdown exists precisely so operators can only
+    # pick valid ones instead of discovering this per request.
+    tts_voices: str = "ryan"
+    # Whether the TTS engine supports voice cloning from an audio prompt.
+    # When true the UI also offers recording a sample, stored server-side and
+    # selectable as clone:<id>. Qwen3-TTS CustomVoice does not clone.
+    voice_cloning: bool = False
+
     # ------------------------------------------------------------------
     # OpenAI LLM (the only cloud call in the pipeline)
     # ------------------------------------------------------------------
@@ -105,6 +115,16 @@ class AgentSettings(BaseSettings):
     @property
     def tts_url(self) -> str:
         return f"{self.gateway_base_url}/v1/audio/speech"
+
+    @property
+    def tts_voice_list(self) -> list[str]:
+        """Fixed voice catalog, cleaned of blanks and duplicates."""
+        seen: list[str] = []
+        for name in (self.tts_voices or "").split(","):
+            name = name.strip()
+            if name and name not in seen:
+                seen.append(name)
+        return seen or [self.tts_voice.strip() or "ryan"]
 
 
 @lru_cache

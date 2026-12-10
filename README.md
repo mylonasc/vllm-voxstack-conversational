@@ -706,8 +706,15 @@ when a backend service is unreachable and tell you what to start. The agent
 needs `OPENAI_API_KEY` in `.env` plus both engines running; without a key
 `/ws` closes immediately with code 1011 and a clear message. The STT/TTS
 models follow the engines' served models unless pinned with
-`AGENT_STT_MODEL` / `AGENT_TTS_MODEL`, and the voice with
-`AGENT_TTS_VOICE`.
+`AGENT_STT_MODEL` / `AGENT_TTS_MODEL`.
+
+The agent demo has a voice dropdown listing `AGENT_TTS_VOICES` (comma-separated;
+defaults to a known-good voice — only list voices the TTS engine actually
+serves, unknown names fail synthesis). The choice is sent per connection as
+`?voice=`, so each browser tab can use a different voice without affecting
+other sessions. If the engine supports voice cloning, set
+`AGENT_VOICE_CLONING=true` and the demo additionally offers recording a
+sample, uploaded to `POST /v1/voices` and selectable as `clone:<id>`.
 
 The demo page also opens `GET /events?session=<id>` (server-sent events) with
 the same session id it passes as `/ws?session=<id>`. The agent attaches a

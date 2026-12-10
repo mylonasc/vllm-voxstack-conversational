@@ -38,7 +38,7 @@ from .services import RawPcmSerializer, VoxStackSTTService, VoxStackTTSService
 logger = logging.getLogger(__name__)
 
 
-def create_services(settings: AgentSettings):
+def create_services(settings: AgentSettings, voice: str | None = None):
     """Build the STT / LLM / TTS services for one session."""
 
     stt = VoxStackSTTService(settings)
@@ -49,7 +49,7 @@ def create_services(settings: AgentSettings):
             system_instruction=settings.system_prompt,
         ),
     )
-    tts = VoxStackTTSService(settings)
+    tts = VoxStackTTSService(settings, voice=voice or settings.tts_voice)
     return stt, llm, tts
 
 
@@ -57,6 +57,7 @@ async def run_voice_session(
     websocket: WebSocket,
     settings: AgentSettings,
     session_id: str | None = None,
+    voice: str | None = None,
 ) -> None:
     """Run a full voice pipeline on an already-accepted WebSocket."""
 
@@ -73,7 +74,7 @@ async def run_voice_session(
         ),
     )
 
-    stt, llm, tts = create_services(settings)
+    stt, llm, tts = create_services(settings, voice)
 
     context = LLMContext()
     user_aggregator, assistant_aggregator = LLMContextAggregatorPair(

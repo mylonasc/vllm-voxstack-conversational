@@ -58,9 +58,17 @@ languages with no restart. Set them to pin a model instead.
 | `GET` | `/health` | Liveness, gateway URL, whether the OpenAI key is set |
 | `GET` | `/ready` | 200 only when the gateway answers |
 | `GET` | `/events?session=<id>` | SSE: turns, partials, tokens, stage states |
+| `GET` | `/v1/voices` | Fixed voice catalog + uploaded clone voices |
+| `POST` | `/v1/voices` | Upload a clone sample (requires cloning enabled) |
 | `WS` | `/ws?session=<id>` | 16 kHz PCM16 in/out; closes 1011 without `OPENAI_API_KEY` |
 
 Try it: `./scripts/serve-demos.sh`, open
+`http://localhost:5173/agent.html`, press Talk. The agent demo has a voice dropdown (`AGENT_TTS_VOICES`, comma-separated)
+sent per connection as `/ws?voice=…`, so tabs do not interfere. Unknown names
+are rejected with code 1008 before any audio flows. With
+`AGENT_VOICE_CLONING=true` (cloning-capable engines only) the demo also
+offers recording a sample, uploaded to `POST /v1/voices` and selectable as
+`clone:<id>` (`GET /v1/voices` lists catalog + clones).
 `http://localhost:5173/agent.html`, press Talk. To hear the [spike
 voices](./spikes/voices) in a real conversation, load the corresponding
 engine model from the admin dashboard first — the agent follows it.
