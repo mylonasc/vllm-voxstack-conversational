@@ -357,6 +357,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # waiting for the whole utterance.  Non-streaming requests keep the
         # buffered behaviour and upstream error responses are still returned
         # verbatim with their status code.
+        logger.debug(
+            "TTS dispatch: model=%s voice=%s chars=%d stream=%s",
+            body.get("model"),
+            body.get("voice"),
+            len(str(body.get("input", ""))),
+            bool(body.get("stream")),
+        )
         if not body.get("stream"):
             try:
                 upstream = await client.post(
@@ -370,6 +377,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     status_code=502, detail=f"Timed out while talking to vLLM: {exc}"
                 ) from exc
 
+            if upstream.status_code != 200:
+                # Relayed verbatim below, but also logged: the upstream JSON
+                # error body is what tells a dead engine from a bad request.
+                logger.warning(
+                    "TTS upstream %s model=%s voice=%s chars=%d: HTTP %d: %.300s",
+                    url,
+                    body.get("model"),
+                    body.get("voice"),
+                    len(str(body.get("input", ""))),
+                    upstream.status_code,
+                    upstream.content[:1200].decode("utf-8", "replace"),
+                )
             media_type = upstream.headers.get(
                 "content-type", "application/octet-stream"
             )
@@ -393,6 +412,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if upstream.status_code != 200:
             content = await upstream.aread()
             await upstream.aclose()
+            logger.warning(
+                "TTS upstream %s model=%s voice=%s chars=%d: HTTP %d: %.300s",
+                url,
+                body.get("model"),
+                body.get("voice"),
+                len(str(body.get("input", ""))),
+                upstream.status_code,
+                content.decode("utf-8", "replace"),
+            )
             return Response(
                 content=content,
                 status_code=upstream.status_code,
