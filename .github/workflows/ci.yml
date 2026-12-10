@@ -21,3 +21,22 @@ jobs:
         run: ruff check app admin agent supervisor tests examples/python
       - name: Test with coverage
         run: pytest --cov=app --cov=admin --cov=supervisor --cov-report=term -q
+
+  conformance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+      - name: Fake-lane conformance (<1 min, no models, no network)
+        run: pytest -m conformance -q
+      - name: Upload budget report
+        uses: actions/upload-artifact@v4
+        with:
+          name: conformance-report
+          path: conformance-report.json
