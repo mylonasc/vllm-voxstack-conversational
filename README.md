@@ -40,6 +40,30 @@ dashboard without touching the other engine.
 
 ![VoxStack architecture](docs/architecture.svg)
 
+## Supported engines
+
+Every engine below is interchangeable behind one client interface
+([contracts](docs/contracts/)): adding a model means adding an adapter, never
+editing the gateway. Engine pages carry per-model details, serving images,
+licenses and upstream links.
+
+| Modality | Service / model | Adapter | Details |
+|---|---|---|---|
+| STT (streaming) | Voxtral realtime (`mistralai/Voxtral-Mini-4B-Realtime-2602`) | `voxtral-realtime` | [notes](docs/engines/voxtral.md) |
+| STT (batch) | Cohere Transcribe 2.0 (`CohereLabs/cohere-transcribe-2.0-vllm`) | `cohere-transcribe` | [notes](docs/engines/cohere-transcribe.md) |
+| STT (batch) | Granite TurboCTC (`ibm-granite/granite-speech-5.0-470m-turboctc`) | `granite-ctc` | [notes](docs/engines/granite-turboctc.md) |
+| STT (batch) | Qwen3-ASR (`Qwen/Qwen3-ASR-1.7B-hf`, `0.6B`) | `qwen3-asr` | [notes](docs/engines/qwen3-asr.md) |
+| STT (streaming) | Nemotron streaming (`nvidia/nemotron-speech-streaming-en-0.6b`) | `nemotron-streaming` | [notes](docs/engines/nemotron-streaming.md) |
+| STT (batch) | faster-whisper baseline (Systran, e.g. `tiny`) | `faster-whisper` | [notes](docs/engines/faster-whisper.md) |
+| TTS (streaming) | Qwen3-TTS CustomVoice (`Qwen/Qwen3-TTS-*-CustomVoice`) | `qwen3-tts` | [notes](docs/engines/qwen3-tts.md) |
+| TTS (chunked) | Libra-TTS (Ekam, 8 voices + 12 styles) | `libra-tts` | [notes](docs/engines/libra-tts.md) |
+| TTS (streaming) | Pocket TTS (Kyutai, cloning-capable) | `pocket-tts` | [notes](docs/engines/pocket-tts.md) |
+
+Any other OpenAI-compatible server also works through the generic
+`openai-transcriptions` / `openai-speech` adapters. Per-engine serving
+images, the `(repo, revision, quant, image)` compatibility matrix and the
+P0 validation backlog live in [engines/](engines/README.md).
+
 The gateway and the admin dashboard are separate containers. The admin
 dashboard is a lightweight HTTP service with no GPU access and no Docker
 socket; it controls vLLM through a small supervisor that runs **inside** the vLLM
