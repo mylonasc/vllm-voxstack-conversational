@@ -92,3 +92,22 @@ async def test_voxtral_returns_no_language_claim() -> None:
         )
     assert result.text == "hi"
     assert result.language is None
+
+
+async def test_typed_envelope_survives_generic_mapping() -> None:
+    """A server-sent closed-set code beats the status heuristic (EIFN-10)."""
+    from app.adapters.openai_audio import OpenAITranscriptionsSTT
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            400,
+            json={"message": "unsupported language: xx",
+                  "code": "unsupported_language", "retryable": False},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        backend = OpenAITranscriptionsSTT("http://x", "m", client=client)
+        with pytest.raises(BackendError) as exc:
+            await backend.transcribe(b"\x00\x01" * 100, language="xx")
+    assert exc.value.code == "unsupported_language"
+    assert exc.value.upstream_status == 400

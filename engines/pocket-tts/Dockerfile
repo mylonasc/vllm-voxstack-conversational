@@ -22,9 +22,10 @@ WORKDIR /srv/pocket
 
 RUN python -m pip install --no-cache-dir \
     "pocket-tts==4.0.1" \
-    numpy
+    numpy fastapi "uvicorn[standard]"
 
-COPY spikes/006-pocket-tts/server.py ./server.py
+COPY engines/pocket-tts/server.py engines/pocket-tts/capability.json ./
+COPY engines/harness ./harness
 
 EXPOSE 8000
 ENV POCKET_LANGUAGE=english \

@@ -19,9 +19,10 @@ WORKDIR /srv/nemotron
 RUN python -m pip install --no-cache-dir \
     torch --index-url https://download.pytorch.org/whl/cu126 \
     && python -m pip install --no-cache-dir \
-    "transformers>=5.13" numpy soundfile librosa
+    "transformers>=5.13" numpy soundfile librosa fastapi "uvicorn[standard]"
 
-COPY spikes/007-nemotron-stt/server.py ./server.py
+COPY engines/nemotron-streaming/server.py engines/nemotron-streaming/capability.json ./
+COPY engines/harness ./harness
 
 EXPOSE 8018
 ENV NEMOTRON_DEVICE=cuda \

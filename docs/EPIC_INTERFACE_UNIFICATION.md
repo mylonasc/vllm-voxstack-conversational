@@ -1,7 +1,7 @@
 # EPIC: Engine interface unification (transcribe / synthesize / realtime)
 
 **Status:** accepted · **Contract:** v0.2 (realtime-first, runtime-agnostic) ·
-**Delivery:** slices `EIFN-01`…`EIFN-09`, tracked in
+**Delivery:** slices `EIFN-01`…`EIFN-10`, tracked in
 [parent issue #27](https://github.com/mylonasc/vllm-voxstack-conversational/issues/27) ·
 **Evidence:** spikes 001–007 (`spikes/`), review `voxstack_interface_review.md`
 
@@ -258,6 +258,15 @@ references images, not build logic:
 - Conformance (`EIFN-03` remote lane) runs the same suite against any image
   with only a URL change.
 
+**Standard shape: the harness (`engines/harness/`, EIFN-10).** Custom
+servers are FastAPI apps built on one shared module instead of six bespoke
+stdlib servers: `GET /health`, warm-gated `GET /ready`, `GET /v1/models`
+(from per-engine `capability.json`, schema-validated), typed error envelope,
+lock + bounded queue with 429 + depth, upload size limits, API-key auth,
+request-id access logs, graceful shutdown. Sync inference (including sync
+generators) runs off the event loop; token streaming keeps its TTFA by
+bridging piece-by-piece, never collect-then-send.
+
 **Device policy (single shared GPU: RTX 4090 24 GB).** vLLM is GPU-only, so
 device choice lives at the image level, selected by environment, not by code:
 
@@ -351,6 +360,7 @@ Tracked under the parent issue [#27](https://github.com/mylonasc/vllm-voxstack-c
 | `EIFN-07` | [#34](https://github.com/mylonasc/vllm-voxstack-conversational/issues/34) | TTS incremental: Qwen3-TTS (+Base/VoiceDesign, incremental retest), Libra; P0 incremental validation (CosyVoice3, VibeVoice-Realtime, Kyutai TTS) | `EIFN-05` |
 | `EIFN-08` | [#35](https://github.com/mylonasc/vllm-voxstack-conversational/issues/35) | Capability/profile routing in agent + gateway (no model-name branching); duplex ownership; per-agent routing + affinity | `EIFN-06`, `EIFN-07` |
 | `EIFN-09` | [#36](https://github.com/mylonasc/vllm-voxstack-conversational/issues/36) | Nightly certification of real images (vLLM + custom); publish results to the admin catalog | `EIFN-03`, `EIFN-06`, `EIFN-07` |
+| `EIFN-10` | [#38](https://github.com/mylonasc/vllm-voxstack-conversational/issues/38) | Production serving harness for custom engines (shared FastAPI layer, capability records, six rebuilt servers) | `EIFN-08` |
 
 ```mermaid
 graph LR

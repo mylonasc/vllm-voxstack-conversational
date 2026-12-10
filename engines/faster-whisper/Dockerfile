@@ -16,12 +16,13 @@ RUN apt-get update \
 
 WORKDIR /srv/whisper
 
-RUN python -m pip install --no-cache-dir "faster-whisper" "av>=11,<14"
+RUN python -m pip install --no-cache-dir "faster-whisper" "av>=11,<14" fastapi "uvicorn[standard]"
 # NOTE: av>=14 removed av.open(metadata_errors=...), which faster-whisper
 # 1.2.1 still passes (verified: av 19 fails, av 13 works). Keep the <14 cap
 # until faster-whisper releases a compatible version.
 
-COPY engines/faster-whisper/server.py ./server.py
+COPY engines/faster-whisper/server.py engines/faster-whisper/capability.json ./
+COPY engines/harness ./harness
 
 EXPOSE 8000
 ENV WHISPER_MODEL_SIZE=base \
