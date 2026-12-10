@@ -375,6 +375,7 @@ graph LR
   EIFN05 --> EIFN07[07 TTS incremental]
   EIFN06 --> EIFN08[08 profile routing]
   EIFN07 --> EIFN08
+  EIFN08 --> EIFN10[10 serving harness]
   EIFN03 --> EIFN09[09 nightly certification]
   EIFN06 --> EIFN09
   EIFN07 --> EIFN09

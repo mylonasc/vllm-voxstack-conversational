@@ -19,3 +19,8 @@ spikes/*/data/
 website/node_modules/
 website/build/
 website/.docusaurus/
+
+# Conformance / certification run artifacts (regenerated per run)
+conformance-report.json
+conformance-report-*.json
+failure-log-*.txt
