@@ -328,6 +328,69 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             shutil.rmtree(tmpdir, ignore_errors=True)
 
     # ------------------------------------------------------------------
+    # Voice resources (cloning reference samples for capable engines)
+    # ------------------------------------------------------------------
+    @app.post("/v1/voices", dependencies=[Depends(require_api_key)])
+    async def upload_voice(
+        file: Annotated[UploadFile, File(...)],
+        name: Annotated[str | None, Form()] = None,
+    ) -> dict[str, object]:
+        """Store a cloning reference sample, minting a ``clone:<id>`` reference.
+
+        The sample is validated (non-empty, within size limits, decodable
+        audio) and stored under ``voices_dir`` shared with cloning-capable
+        engines. Engine-side enforcement (rejection when cloning is
+        disabled) lives in the adapter (``invalid_voice``); full
+        capability-gated routing arrives in EIFN-08.
+        """
+        import hashlib
+
+        tmpdir = Path(tempfile.mkdtemp(prefix="voxstack-voice-"))
+        try:
+            input_path = tmpdir / "upload.bin"
+            try:
+                size = await save_upload(
+                    file, input_path, max_bytes=settings.max_upload_bytes
+                )
+            except AudioConversionError as exc:
+                status = 413 if "exceeds" in str(exc) else 400
+                raise HTTPException(status_code=status, detail=str(exc)) from exc
+            raw = input_path.read_bytes()
+            voice_id = hashlib.sha256(raw).hexdigest()[:16]
+            suffix = Path(file.filename or "").suffix[:12] or ".wav"
+            voices_dir = Path(settings.voices_dir)
+            voices_dir.mkdir(parents=True, exist_ok=True)
+            stored = voices_dir / f"{voice_id}{suffix}"
+            if not stored.exists():
+                stored.write_bytes(raw)
+            # Prove decodability: WAV parses directly, anything else must
+            # survive an ffmpeg transcode (same helpers as batch uploads).
+            try:
+                from app.adapters.audio import wav_to_pcm16
+
+                wav_to_pcm16(raw)
+            except ValueError:
+                probe = tmpdir / "probe.pcm"
+                try:
+                    await convert_to_pcm16(stored, probe, settings)
+                except AudioConversionError as exc:
+                    stored.unlink(missing_ok=True)
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Reference sample is not decodable audio: {exc}",
+                    ) from exc
+            logger.info(
+                "Voice upload: id=%s name=%s bytes=%d", voice_id, name, size
+            )
+            return {
+                "voice_id": f"clone:{voice_id}",
+                "name": name or file.filename or voice_id,
+                "bytes": size,
+            }
+        finally:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+
+    # ------------------------------------------------------------------
     # Text-to-speech (served when the engine runs a Qwen3-TTS model)
     # ------------------------------------------------------------------
     @app.post("/v1/audio/speech", dependencies=[Depends(require_api_key)])
