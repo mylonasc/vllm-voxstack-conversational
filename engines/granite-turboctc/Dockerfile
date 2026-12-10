@@ -19,9 +19,11 @@ WORKDIR /srv/granite
 RUN python -m pip install --no-cache-dir \
     torch --index-url https://download.pytorch.org/whl/cu126 \
     && python -m pip install --no-cache-dir \
-    "transformers>=4.45" numpy soundfile librosa
+    "transformers>=4.45" numpy soundfile librosa fastapi "uvicorn[standard]"
 
-COPY spikes/004-granite-stt/server.py ./server.py
+COPY engines/granite-turboctc/server.py engines/granite-turboctc/capability.json ./
+COPY spikes/004-granite-stt/wavutil.py ./
+COPY engines/harness ./harness
 
 EXPOSE 8007
 # CPU-only hosts: GRANITE_DEVICE=cpu requires GRANITE_DTYPE=float32.

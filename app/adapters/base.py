@@ -9,6 +9,7 @@ engine wire directly.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal, NoReturn
@@ -82,14 +83,52 @@ def validate_extras(
         )
 
 
+_CLOSED_CODES = (
+    "invalid_voice",
+    "unsupported_language",
+    "unsupported_capability",
+    "audio_too_long",
+    "bad_audio",
+    "engine_loading",
+    "engine_overloaded",
+    "upstream_timeout",
+    "internal",
+)
+
+
+def _typed_envelope(body: str) -> tuple[str, str, bool] | None:
+    """Extract a closed-set error envelope from a response body, if present."""
+    try:
+        payload = json.loads(body)
+    except ValueError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    code = payload.get("code")
+    if code not in _CLOSED_CODES:
+        return None
+    message = payload.get("message")
+    return code, str(message) if message else "", bool(payload.get("retryable"))
+
+
 def raise_http_error(what: str, *, status: int, body: str) -> NoReturn:
     """Map an HTTP failure to the closed error taxonomy (contract §4.5).
 
-    Shared by every HTTP adapter so ``bad_audio``/``audio_too_long``/
-    ``engine_overloaded``/``engine_loading``/``upstream_timeout`` mean the
-    same thing regardless of engine. Always raises.
+    A server-sent typed envelope (``{"message","code","retryable"}`` with a
+    closed-set code) is trusted over the status-code heuristic — otherwise a
+    generic mapping would clobber e.g. the engine's own
+    ``unsupported_language`` into ``bad_audio``.
     """
     snippet = body[:300]
+    envelope = _typed_envelope(body)
+    if envelope is not None:
+        code, message, retryable = envelope
+        raise BackendError(
+            message or f"{what} failed: HTTP {status}: {snippet!r}",
+            code=code,
+            retryable=retryable,
+            upstream_status=status,
+        )
     if status == 400:
         raise BackendError(f"{what} failed: HTTP 400: {snippet!r}", code="bad_audio")
     if status == 413:

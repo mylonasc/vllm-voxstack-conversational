@@ -22,9 +22,10 @@ RUN python -m pip install --no-cache-dir \
     torch --index-url https://download.pytorch.org/whl/cu126 \
     && python -m pip install --no-cache-dir \
     "libra-tts[ja] @ https://github.com/ekambrar100/Libra-TTS/archive/refs/heads/main.zip" \
-    numpy
+    numpy fastapi "uvicorn[standard]"
 
-COPY spikes/003-libra-tts/server.py ./server.py
+COPY engines/libra-tts/server.py engines/libra-tts/capability.json ./
+COPY engines/harness ./harness
 
 EXPOSE 8005
 ENV LIBRA_BACKEND=cuda \

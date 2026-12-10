@@ -19,9 +19,10 @@ WORKDIR /srv/qwen3-asr
 RUN python -m pip install --no-cache-dir \
     torch --index-url https://download.pytorch.org/whl/cu126 \
     && python -m pip install --no-cache-dir \
-    "transformers>=4.50" numpy soundfile librosa accelerate
+    "transformers>=4.50" numpy soundfile librosa accelerate fastapi "uvicorn[standard]"
 
-COPY spikes/005-qwen3-asr/server.py ./server.py
+COPY engines/qwen3-asr/server.py engines/qwen3-asr/capability.json ./
+COPY engines/harness ./harness
 
 EXPOSE 8012
 ENV QWEN_ASR_MODEL_ID=Qwen/Qwen3-ASR-1.7B-hf \
