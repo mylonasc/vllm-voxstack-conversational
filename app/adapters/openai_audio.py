@@ -26,6 +26,7 @@ from app.adapters.base import (
     SynthesisChunk,
     TranscriptionResult,
     Word,
+    validate_extras,
 )
 from app.adapters.stt import SAMPLE_RATE
 
@@ -93,6 +94,7 @@ class OpenAITranscriptionsSTT:
         extras: dict | None = None,
         **extra: str,
     ) -> TranscriptionResult:
+        validate_extras(self.capabilities().extras, extras, what="transcription")
         from app.adapters.audio import resample_mono
 
         if sample_rate != SAMPLE_RATE:
@@ -196,6 +198,7 @@ class OpenAISpeechTTS:
         language: str | None = None,
         extras: dict | None = None,
     ) -> AsyncIterator[SynthesisChunk]:
+        validate_extras(self.capabilities().extras, extras, what="synthesis")
         payload: dict = {
             "model": self._model,
             "input": text,

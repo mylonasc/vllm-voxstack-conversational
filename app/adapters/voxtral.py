@@ -19,6 +19,7 @@ from app.adapters.base import (
     CapabilityRecord,
     TranscriptionDelta,
     TranscriptionResult,
+    validate_extras,
 )
 from app.adapters.stt import SAMPLE_RATE, STTStreamSession
 
@@ -162,7 +163,9 @@ class VoxtralRealtimeSTT:
         *,
         sample_rate: int = SAMPLE_RATE,
         language: str | None = None,
+        extras: dict | None = None,
     ) -> TranscriptionResult:
+        validate_extras(self.capabilities().extras, extras, what="voxtral transcription")
         if sample_rate != SAMPLE_RATE:
             raise BackendError(f"expected {SAMPLE_RATE} Hz PCM16, got {sample_rate}")
         try:
@@ -200,6 +203,7 @@ class VoxtralRealtimeSTT:
         on_delta: Callable[[TranscriptionDelta], None] | None = None,
         extras: dict | None = None,
     ) -> STTStreamSession:
+        validate_extras(self.capabilities().extras, extras, what="voxtral stream")
         return _VoxtralSession(  # type: ignore[return-value]
             self._connect(),
             model=self._model,

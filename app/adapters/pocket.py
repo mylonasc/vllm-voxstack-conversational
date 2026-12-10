@@ -22,7 +22,7 @@ from collections.abc import AsyncIterator
 
 import httpx
 
-from app.adapters.base import BackendError, SynthesisChunk
+from app.adapters.base import BackendError, SynthesisChunk, validate_extras
 
 POCKET_VOICES = ("alba", "anna", "estelle", "giovanni", "lola", "juergen", "rafael")
 
@@ -69,6 +69,7 @@ class PocketTTSAdapter:
             voice_cloning=True,
             voice_ref_kinds=("name", "audio", "clone"),
             license="cc-by-4.0",
+            extras=(),
         )
 
     async def warm(self) -> None:
@@ -82,6 +83,7 @@ class PocketTTSAdapter:
         language: str | None = None,
         extras: dict | None = None,
     ) -> AsyncIterator[SynthesisChunk]:
+        validate_extras(self.capabilities().extras, extras, what="pocket synthesis")
         payload: dict = {
             "model": self._model,
             "input": text,
