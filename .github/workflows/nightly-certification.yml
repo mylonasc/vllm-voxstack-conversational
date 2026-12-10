@@ -1,0 +1,204 @@
+# Nightly certification of real engine images (EIFN-09).
+#
+# Runs the EIFN-03 conformance suite (remote lane) against one container per
+# engine, sequentially — the shared GPU fits exactly one model at a time.
+# Requirements, all outside this file:
+#   - one self-hosted GPU runner labelled [self-hosted, gpu] with docker,
+#   - repo secret HF_TOKEN (gated weights: Pocket, Cohere),
+#   - public or pre-pulled base images (vLLM-Omni, vllm-openai).
+# github-hosted runners cannot certify engines (no GPU, no images); the fake
+# lane in CI covers contract shape on every push instead.
+# Results: per-engine conformance-report-<engine>.json artifacts, a run
+# summary table, and a tracking issue on failure (label: bug). Binding the
+# summary into the admin catalog UI is a follow-up once the shape proves out.
+
+name: Nightly certification
+
+on:
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+    inputs:
+      engines:
+        description: "Comma-separated subset (e.g. faster-whisper,pocket-tts)"
+        required: false
+        default: ""
+
+concurrency:
+  group: nightly-certification
+  cancel-in-progress: false
+
+jobs:
+  certify:
+    runs-on: [self-hosted, gpu]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - engine: faster-whisper
+            dockerfile: engines/faster-whisper/Dockerfile
+            image: voxstack-faster-whisper:nightly
+            port: 8019
+            health: /health
+            model: base
+            stt_adapter: faster-whisper
+            tts_adapter: openai-speech
+            tasks: stt
+            gpu: false
+            start_timeout: 600
+          - engine: pocket-tts
+            dockerfile: engines/pocket-tts/Dockerfile
+            image: voxstack-pocket-tts:nightly
+            port: 8016
+            health: /health
+            model: pocket-tts
+            stt_adapter: openai-transcriptions
+            tts_adapter: pocket-tts
+            tasks: tts
+            gpu: false
+            start_timeout: 600
+          - engine: cohere-transcribe
+            dockerfile: engines/cohere-transcribe/Dockerfile
+            image: voxstack-cohere:nightly
+            port: 8005
+            health: /health
+            model: cohere
+            stt_adapter: cohere-transcribe
+            tts_adapter: openai-speech
+            tasks: stt
+            gpu: true
+            start_timeout: 1800
+          - engine: qwen3-tts
+            dockerfile: deploy/Dockerfile.vllm
+            image: voxstack-vllm:nightly
+            port: 8002
+            health: /health
+            model: Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice
+            stt_adapter: openai-transcriptions
+            tts_adapter: qwen3-tts
+            tasks: tts
+            gpu: true
+            start_timeout: 1800
+            extra_env:
+              MODEL: Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice
+              MODEL_FAMILY: qwen3-tts
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+      - name: Select engines
+        id: select
+        run: |
+          if [ -z "${{ inputs.engines }}" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          elif echo ",${{ inputs.engines }}," | grep -q ",${{ matrix.engine }},"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build image
+        if: steps.select.outputs.run == 'true'
+        run: docker build -t ${{ matrix.image }} -f ${{ matrix.dockerfile }} .
+      - name: Start engine
+        if: steps.select.outputs.run == 'true'
+        run: |
+          GPU_FLAG=""
+          if [ "${{ matrix.gpu }}" = "true" ]; then GPU_FLAG="--gpus all"; fi
+          docker run -d --name cert-${{ matrix.engine }} --ipc host \
+            $GPU_FLAG -p ${{ matrix.port }}:8000 \
+            -e HF_TOKEN -e HUGGING_FACE_HUB_TOKEN \
+            -e MODEL="${{ matrix.extra_env.MODEL }}" \
+            -e MODEL_FAMILY="${{ matrix.extra_env.MODEL_FAMILY }}" \
+            ${{ matrix.image }}
+      - name: Wait for health
+        if: steps.select.outputs.run == 'true'
+        run: |
+          deadline=$(($(date +%s) + ${{ matrix.start_timeout }}))
+          until curl -sf -m 5 http://127.0.0.1:${{ matrix.port }}${{ matrix.health }}; do
+            if [ "$(date +%s)" -gt "$deadline" ]; then
+              docker logs cert-${{ matrix.engine }} | tail -50
+              exit 1
+            fi
+            sleep 15
+          done
+      - name: Run conformance (remote lane, one retry)
+        if: steps.select.outputs.run == 'true'
+        run: |
+          run_once() {
+            CONFORMANCE_TARGET=http://127.0.0.1:${{ matrix.port }} \
+            CONFORMANCE_MODEL="${{ matrix.model }}" \
+            CONFORMANCE_STT_ADAPTER=${{ matrix.stt_adapter }} \
+            CONFORMANCE_TTS_ADAPTER=${{ matrix.tts_adapter }} \
+            CONFORMANCE_TASKS=${{ matrix.tasks }} \
+            CONFORMANCE_ENFORCE_BUDGET=0 \
+            CONFORMANCE_REPORT=conformance-report-${{ matrix.engine }}.json \
+            pytest -m conformance -q
+          }
+          run_once || run_once
+      - name: Capture engine log tail on failure
+        if: failure() && steps.select.outputs.run == 'true'
+        run: docker logs cert-${{ matrix.engine }} | tail -200 > failure-log-${{ matrix.engine }}.txt
+      - name: Stop engine
+        if: always() && steps.select.outputs.run == 'true'
+        run: docker stop cert-${{ matrix.engine }}; docker rm cert-${{ matrix.engine }}
+      - name: Upload reports
+        if: always() && steps.select.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: conformance-${{ matrix.engine }}
+          path: |
+            conformance-report-${{ matrix.engine }}.json
+            failure-log-${{ matrix.engine }}.txt
+          if-no-files-found: warn
+
+  report:
+    needs: certify
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: reports
+      - name: Summarize and file failures
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import glob, json, os
+          rows, failed = [], []
+          for path in sorted(glob.glob("reports/conformance-*/conformance-report-*.json")):
+              with open(path) as fh:
+                  rep = json.load(fh)
+              engine = rep.get("model", path)
+              probes = rep.get("probes", {})
+              budget = probes.get("overhead_budget", {})
+              hon = probes.get("streaming_honesty", {})
+              rows.append((engine, rep.get("target"), budget, hon))
+          lines = ["| engine | target | p50 ms | p99 ms | TTFA ms | E2E ms |",
+                   "| - | - | - | - | - | - |"]
+          for engine, target, budget, hon in rows:
+              lines.append(f"| {engine} | {target} | {budget.get('p50_ms', 'n/a')} "
+                           f"| {budget.get('p99_ms', 'n/a')} | {hon.get('ttfa_ms', 'n/a')} "
+                           f"| {hon.get('e2e_ms', 'n/a')} |")
+          summary = "\n".join(lines)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as fh:
+              fh.write("## Nightly certification\n\n" + summary + "\n")
+              if not rows:
+                  fh.write("\nNo engine reports collected.\n")
+          print(summary)
+          PY
+          if [ "${{ needs.certify.result }}" = "failure" ]; then
+            gh issue create --label bug \
+              --title "Nightly certification failed ($(date -u +%F))" \
+              --body "One or more engines failed conformance. Reports are attached as workflow artifacts (conformance-<engine>). Triage: inspect the failure-log tails, then update the engine image or adapter. Tracking slice: #36." \
+              --repo "$GITHUB_REPOSITORY"
+          fi

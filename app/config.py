@@ -87,6 +87,11 @@ class Settings(BaseSettings):
     batch_timeout: float = Field(default=600.0, gt=0)
     ffmpeg_bin: str = "ffmpeg"
 
+    # Directory where POST /v1/voices stores cloning reference samples.
+    # Must be shared with cloning-capable engines (e.g. a Compose volume)
+    # so the minted ``clone:<id>`` reference resolves server-side.
+    voices_dir: str = "data/voices"
+
     @field_validator("vllm_base_url")
     @classmethod
     def _strip_base_url(cls, value: str) -> str:

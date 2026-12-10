@@ -15,6 +15,7 @@ not the code.
 
 from __future__ import annotations
 
+from app.adapters.base import CapabilityRecord
 from app.adapters.openai_audio import OpenAITranscriptionsSTT
 from app.adapters.stt import SAMPLE_RATE
 
@@ -30,6 +31,24 @@ class NemotronStreamingSTT(OpenAITranscriptionsSTT):
         super().__init__(*args, **kwargs)
         self._chunk_ms = chunk_ms
 
+    def capabilities(self) -> CapabilityRecord:
+        return CapabilityRecord(
+            id=f"nemotron/{self._model}",
+            tasks=("transcribe-batch",),
+            input_streaming="complete",
+            output_streaming="buffered",
+            partials="none",
+            turn_ownership="external",
+            timestamps="none",
+            languages=("en",),
+            concurrency="single-lane",
+            queue_depth=0,
+            transports=("http",),
+            license="nvidia-open-model",
+            extras=("chunk_ms",),
+            provenance={"model": "nvidia/nemotron-speech-streaming-en-0.6b"},
+        )
+
     async def transcribe(  # type: ignore[override]
         self,
         audio: bytes,
@@ -37,9 +56,12 @@ class NemotronStreamingSTT(OpenAITranscriptionsSTT):
         sample_rate: int = SAMPLE_RATE,
         language: str | None = None,
         chunk_ms: int | None = None,
+        extras: dict | None = None,
     ):
         chunk = chunk_ms or self._chunk_ms
         extra: dict[str, str] = {"chunk_ms": str(chunk)} if chunk else {}
+        if extras:
+            extra.update({k: str(v) for k, v in extras.items()})
         return await super().transcribe(
             audio,
             sample_rate=sample_rate,

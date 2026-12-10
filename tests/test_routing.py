@@ -1,0 +1,131 @@
+"""Capability-based routing tests (no models, no network).
+
+Registry inference/matching plus the agent's voice resolution. The gateway
+HTTP surface (/v1/models, pre-dispatch rejection, /ready) is covered by
+tests/test_gateway_routing.py under TestClient in CI.
+"""
+
+from __future__ import annotations
+
+import httpx
+import pytest
+
+from app.adapters.base import CapabilityRecord
+from app.adapters.cohere import CohereTranscribeBackend
+from app.adapters.granite import GraniteCTCSTT
+from app.adapters.libra import LibraTTSAdapter
+from app.adapters.nemotron import NemotronStreamingSTT
+from app.adapters.openai_audio import OpenAISpeechTTS, OpenAITranscriptionsSTT
+from app.adapters.pocket import PocketTTSAdapter
+from app.adapters.qwen_asr import Qwen3ASRSTT
+from app.adapters.qwen_tts import Qwen3TTSBackend
+from app.adapters.registry import (
+    infer_stt_backend,
+    infer_tts_backend,
+    match_capabilities,
+)
+from app.adapters.voxtral import VoxtralRealtimeSTT
+from app.adapters.whisper import FasterWhisperSTT
+
+pytestmark = pytest.mark.anyio
+
+
+def test_infer_stt_by_family() -> None:
+    assert isinstance(
+        infer_stt_backend("CohereLabs/cohere-transcribe-2.0-vllm", base_url="http://x"),
+        CohereTranscribeBackend,
+    )
+    assert isinstance(
+        infer_stt_backend("nvidia/nemotron-speech-streaming-en-0.6b", base_url="http://x"),
+        NemotronStreamingSTT,
+    )
+    assert isinstance(
+        infer_stt_backend("ibm-granite/granite-speech-5.0-470m", base_url="http://x"),
+        GraniteCTCSTT,
+    )
+    assert isinstance(
+        infer_stt_backend("Qwen/Qwen3-ASR-1.7B-hf", base_url="http://x"), Qwen3ASRSTT
+    )
+    assert isinstance(
+        infer_stt_backend("Systran/faster-whisper-base", base_url="http://x"),
+        FasterWhisperSTT,
+    )
+    assert isinstance(
+        infer_stt_backend("mistralai/Voxtral-Mini-4B", base_url="http://x"),
+        VoxtralRealtimeSTT,
+    )
+    assert isinstance(
+        infer_stt_backend("some/future-model", base_url="http://x"),
+        OpenAITranscriptionsSTT,
+    )
+
+
+def test_infer_tts_by_family() -> None:
+    assert isinstance(
+        infer_tts_backend("Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice", base_url="http://x"),
+        Qwen3TTSBackend,
+    )
+    assert isinstance(
+        infer_tts_backend("Ekam/Libra-TTS", base_url="http://x"), LibraTTSAdapter
+    )
+    assert isinstance(
+        infer_tts_backend("kyutai/pocket-tts", base_url="http://x"), PocketTTSAdapter
+    )
+    assert isinstance(
+        infer_tts_backend("some/future-voice", base_url="http://x"), OpenAISpeechTTS
+    )
+
+
+def test_match_capabilities_selects_by_task_and_attrs() -> None:
+    records = [
+        CapabilityRecord(
+            id="a", tasks=("transcribe-streaming",), partials="revised",
+            transports=("websocket",), turn_ownership="external",
+        ),
+        CapabilityRecord(
+            id="b", tasks=("synthesize",), output_streaming="generation-streaming",
+            transports=("http",), turn_ownership="external",
+        ),
+        CapabilityRecord(
+            id="c", tasks=("synthesize",), output_streaming="buffered",
+            transports=("http",), turn_ownership="model",
+        ),
+    ]
+    picked = match_capabilities(
+        records, "synthesize", output_streaming="generation-streaming"
+    )
+    assert [r.id for r in picked] == ["b"]
+    assert match_capabilities(records, "transcribe-batch") == []
+    assert {r.id for r in match_capabilities(records, "synthesize", transports="http")} == {"b", "c"}
+
+
+async def test_agent_voice_resolution_and_fetch() -> None:
+    from agent.capabilities import fetch_engine_capabilities, resolve_tts_voice
+
+    assert resolve_tts_voice("ryan", ["ryan", "vivian"]) == "ryan"
+    assert resolve_tts_voice("RYAN", ["ryan"]) == "ryan"
+    assert resolve_tts_voice("gone", []) == "gone"
+    assert resolve_tts_voice("gone", ["ryan"]) == "ryan"
+    assert resolve_tts_voice("clone:abc", ["ryan"], cloning_ok=True) == "clone:abc"
+    assert resolve_tts_voice("clone:abc", ["ryan"]) == "ryan"
+
+    body = {
+        "object": "list",
+        "data": [
+            {"id": "m", "capabilities": {
+                "tasks": ["transcribe-streaming"], "voices": [],
+            }},
+            {"id": "t", "capabilities": {
+                "tasks": ["synthesize"], "voices": ["alba"],
+            }},
+        ],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1/models"
+        return httpx.Response(200, json=body)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        found = await fetch_engine_capabilities("http://gw:8100", client)
+    assert found["stt"]["tasks"] == ["transcribe-streaming"]
+    assert found["tts"]["voices"] == ["alba"]

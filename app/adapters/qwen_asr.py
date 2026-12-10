@@ -11,6 +11,7 @@ vocabulary use case without changing the shared STT interface.
 
 from __future__ import annotations
 
+from app.adapters.base import CapabilityRecord
 from app.adapters.openai_audio import OpenAITranscriptionsSTT
 from app.adapters.stt import SAMPLE_RATE
 
@@ -26,6 +27,22 @@ class Qwen3ASRSTT(OpenAITranscriptionsSTT):
         super().__init__(*args, **kwargs)
         self._prompt = prompt
 
+    def capabilities(self) -> CapabilityRecord:
+        return CapabilityRecord(
+            id=f"qwen3-asr/{self._model}",
+            tasks=("transcribe-batch",),
+            input_streaming="complete",
+            output_streaming="buffered",
+            partials="none",
+            turn_ownership="external",
+            timestamps="none",
+            concurrency="shared-server",
+            transports=("http",),
+            license="apache-2.0",
+            extras=(),
+            provenance={"model": "Qwen/Qwen3-ASR-1.7B-hf"},
+        )
+
     async def transcribe(  # type: ignore[override]
         self,
         audio: bytes,
@@ -33,10 +50,12 @@ class Qwen3ASRSTT(OpenAITranscriptionsSTT):
         sample_rate: int = SAMPLE_RATE,
         language: str | None = None,
         prompt: str | None = None,
+        extras: dict | None = None,
     ):
         return await super().transcribe(
             audio,
             sample_rate=sample_rate,
             language=language,
             prompt=prompt or self._prompt,
+            extras=extras,
         )

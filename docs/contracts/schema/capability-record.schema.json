@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://voxstack.local/schemas/capability-record.schema.json",
+  "title": "CapabilityRecord v0.2",
+  "type": "object",
+  "required": ["id", "version", "tasks"],
+  "properties": {
+    "id": {"type": "string", "minLength": 1},
+    "version": {"type": "string", "const": "0.2"},
+    "tasks": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"enum": ["transcribe-batch", "transcribe-streaming", "synthesize", "multimodal-chat", "speech-transform"]}
+    },
+    "input_streaming": {"enum": ["complete", "segmented", "incremental"], "default": "complete"},
+    "output_streaming": {"enum": ["buffered", "delivery-chunked", "generation-streaming"], "default": "buffered"},
+    "partials": {"enum": ["native", "revised", "none"], "default": "none"},
+    "turn_ownership": {"enum": ["external", "model", "continuous"], "default": "external"},
+    "overlap": {"type": "boolean", "default": false},
+    "timestamps": {"enum": ["none", "word", "segment"], "default": "none"},
+    "languages": {"type": "array", "items": {"type": "string"}},
+    "voices": {"type": "array", "items": {"type": "string"}},
+    "voice_cloning": {"type": "boolean", "default": false},
+    "voice_ref_kinds": {"type": "array", "items": {"enum": ["name", "clone", "audio", "audio+transcript", "cached", "text", "intrinsic"]}},
+    "concurrency": {"enum": ["shared-server", "single-lane"], "default": "shared-server"},
+    "queue_depth": {"type": "integer", "minimum": 0},
+    "session_affinity": {"type": "boolean", "default": false},
+    "transports": {"type": "array", "items": {"enum": ["http", "sse", "websocket", "grpc", "in-process"]}},
+    "license": {"type": "string"},
+    "extras": {"type": "array", "items": {"type": "string"}},
+    "provenance": {
+      "type": "object",
+      "properties": {
+        "model": {"type": "string"},
+        "runtime": {"type": "string"},
+        "deployment": {"type": "string"},
+        "verified": {"type": "string"}
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

@@ -107,6 +107,35 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             timeout=httpx.Timeout(settings.upstream_connect_timeout)
         )
         app.state.started_at = time.time()
+        # Capability-driven engine descriptors (EIFN-08): adapter instances
+        # for the configured engines, built best-effort. Construction and
+        # warm() perform no network I/O today; failures only degrade the
+        # /v1/models capability payload, never startup.
+        app.state.engine_capabilities = {"stt": None, "tts": None}
+        app.state.engines_warmed = False
+        try:
+            from app.adapters.registry import infer_stt_backend, infer_tts_backend
+
+            tts_base = settings.vllm_tts_base_url or settings.vllm_base_url
+            stt_adapter = infer_stt_backend(
+                settings.current_model(),
+                base_url=settings.vllm_base_url,
+                api_key=settings.vllm_api_key,
+            )
+            tts_adapter = infer_tts_backend(
+                settings.current_tts_model(),
+                base_url=tts_base,
+                api_key=settings.vllm_api_key,
+            )
+            await stt_adapter.warm()
+            await tts_adapter.warm()
+            app.state.engine_capabilities = {
+                "stt": stt_adapter.capabilities().to_dict(),
+                "tts": tts_adapter.capabilities().to_dict(),
+            }
+            app.state.engines_warmed = True
+        except Exception:
+            logger.warning("Engine capability probe failed", exc_info=True)
         logger.info(
             "Starting %s v%s -> %s (model=%s, max_sessions=%d)",
             settings.app_name,
@@ -143,6 +172,38 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def require_api_key(request: Request) -> None:
         authenticate_http(request, request.app.state.settings)
 
+    def _engine_caps(request: Request, role: str) -> dict:
+        state = getattr(request.app.state, "engine_capabilities", None) or {}
+        caps = (state.get(role) if isinstance(state, dict) else None) or {}
+        return caps if isinstance(caps, dict) else {}
+
+    def _reject(code: str, message: str, status: int) -> JSONResponse:
+        return JSONResponse(
+            status_code=status,
+            content={"message": message, "code": code, "retryable": False},
+        )
+
+    def _check_language(caps: dict, language: str | None) -> JSONResponse | None:
+        declared = caps.get("languages") or []
+        if language and declared and language not in declared:
+            return _reject(
+                "unsupported_language",
+                f"Engine declares no support for language: {language}",
+                400,
+            )
+        return None
+
+    def _check_voice(caps: dict, voice: str | None) -> JSONResponse | None:
+        catalog = caps.get("voices") or []
+        if not voice or not catalog:
+            return None
+        known = {str(v).lower() for v in catalog}
+        if voice.lower() in known:
+            return None
+        if voice.startswith("clone:") and caps.get("voice_cloning"):
+            return None
+        return _reject("invalid_voice", f"Unknown voice: {voice}", 400)
+
     # ------------------------------------------------------------------
     # Health / metadata
     # ------------------------------------------------------------------
@@ -173,6 +234,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def ready(request: Request) -> JSONResponse:
         client: httpx.AsyncClient = request.app.state.http_client
         url = settings.upstream_http_url("/health")
+        # Readiness is gated on warm() (EIFN-08): descriptors built and warm
+        # done in lifespan. Reported on every branch; upstream reachable but
+        # unwarm is warming, not ready.
+        warmed = bool(getattr(request.app.state, "engines_warmed", False))
+        caps = getattr(request.app.state, "engine_capabilities", {}) or {}
+        engines = {
+            "warmed": warmed,
+            "stt": (caps.get("stt") or {}).get("id"),
+            "tts": (caps.get("tts") or {}).get("id"),
+        }
         try:
             response = await client.get(
                 url,
@@ -186,6 +257,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "status": "unavailable",
                     "upstream": url,
                     "error": str(exc),
+                    **engines,
                 },
             )
 
@@ -196,30 +268,41 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "status": "unavailable",
                     "upstream": url,
                     "upstream_status": response.status_code,
+                    **engines,
                 },
             )
 
+        if not warmed:
+            return JSONResponse(
+                status_code=503,
+                content={"status": "warming", "upstream": url, **engines},
+            )
         return JSONResponse(
             status_code=200,
-            content={"status": "ready", "upstream": url},
+            content={"status": "ready", "upstream": url, **engines},
         )
 
     @app.get("/v1/models", dependencies=[Depends(require_api_key)])
-    async def list_models() -> dict[str, object]:
-        model = settings.current_model()
-        owner = model.split("/")[0] if "/" in model else "voxstack"
-        return {
-            "object": "list",
-            "data": [
-                {
-                    "id": model,
-                    "object": "model",
-                    "created": 0,
-                    "owned_by": owner,
-                    "root": model,
-                }
-            ],
-        }
+    async def list_models(request: Request) -> dict[str, object]:
+        stt_model = settings.current_model()
+        tts_model = settings.current_tts_model()
+        caps = getattr(request.app.state, "engine_capabilities", {}) or {}
+        entries = []
+        for role, model in (("stt", stt_model), ("tts", tts_model)):
+            if any(entry["id"] == model for entry in entries):
+                continue
+            owner = model.split("/")[0] if "/" in model else "voxstack"
+            entry: dict[str, object] = {
+                "id": model,
+                "object": "model",
+                "created": 0,
+                "owned_by": owner,
+                "root": model,
+            }
+            if caps.get(role):
+                entry["capabilities"] = caps[role]
+            entries.append(entry)
+        return {"object": "list", "data": entries}
 
     # ------------------------------------------------------------------
     # Realtime WebSockets
@@ -258,6 +341,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 status_code=503,
                 detail="Too many active transcription sessions; retry shortly",
             )
+
+        rejected = _check_language(_engine_caps(request, "stt"), language)
+        if rejected is not None:
+            limiter.release()
+            return rejected
 
         tmpdir = Path(tempfile.mkdtemp(prefix="voxstack-batch-"))
         try:
@@ -328,6 +416,69 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             shutil.rmtree(tmpdir, ignore_errors=True)
 
     # ------------------------------------------------------------------
+    # Voice resources (cloning reference samples for capable engines)
+    # ------------------------------------------------------------------
+    @app.post("/v1/voices", dependencies=[Depends(require_api_key)])
+    async def upload_voice(
+        file: Annotated[UploadFile, File(...)],
+        name: Annotated[str | None, Form()] = None,
+    ) -> dict[str, object]:
+        """Store a cloning reference sample, minting a ``clone:<id>`` reference.
+
+        The sample is validated (non-empty, within size limits, decodable
+        audio) and stored under ``voices_dir`` shared with cloning-capable
+        engines. Engine-side enforcement (rejection when cloning is
+        disabled) lives in the adapter (``invalid_voice``); full
+        capability-gated routing arrives in EIFN-08.
+        """
+        import hashlib
+
+        tmpdir = Path(tempfile.mkdtemp(prefix="voxstack-voice-"))
+        try:
+            input_path = tmpdir / "upload.bin"
+            try:
+                size = await save_upload(
+                    file, input_path, max_bytes=settings.max_upload_bytes
+                )
+            except AudioConversionError as exc:
+                status = 413 if "exceeds" in str(exc) else 400
+                raise HTTPException(status_code=status, detail=str(exc)) from exc
+            raw = input_path.read_bytes()
+            voice_id = hashlib.sha256(raw).hexdigest()[:16]
+            suffix = Path(file.filename or "").suffix[:12] or ".wav"
+            voices_dir = Path(settings.voices_dir)
+            voices_dir.mkdir(parents=True, exist_ok=True)
+            stored = voices_dir / f"{voice_id}{suffix}"
+            if not stored.exists():
+                stored.write_bytes(raw)
+            # Prove decodability: WAV parses directly, anything else must
+            # survive an ffmpeg transcode (same helpers as batch uploads).
+            try:
+                from app.adapters.audio import wav_to_pcm16
+
+                wav_to_pcm16(raw)
+            except ValueError:
+                probe = tmpdir / "probe.pcm"
+                try:
+                    await convert_to_pcm16(stored, probe, settings)
+                except AudioConversionError as exc:
+                    stored.unlink(missing_ok=True)
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Reference sample is not decodable audio: {exc}",
+                    ) from exc
+            logger.info(
+                "Voice upload: id=%s name=%s bytes=%d", voice_id, name, size
+            )
+            return {
+                "voice_id": f"clone:{voice_id}",
+                "name": name or file.filename or voice_id,
+                "bytes": size,
+            }
+        finally:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+
+    # ------------------------------------------------------------------
     # Text-to-speech (served when the engine runs a Qwen3-TTS model)
     # ------------------------------------------------------------------
     @app.post("/v1/audio/speech", dependencies=[Depends(require_api_key)])
@@ -340,6 +491,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=400, detail="Request body must be a JSON object")
         if not payload.get("input"):
             raise HTTPException(status_code=400, detail="Field 'input' is required")
+
+        caps = _engine_caps(request, "tts")
+        rejected = _check_voice(caps, payload.get("voice")) or _check_language(
+            caps, payload.get("language")
+        )
+        if rejected is not None:
+            return rejected
 
         body = dict(payload)
         body.setdefault("model", settings.current_tts_model())
