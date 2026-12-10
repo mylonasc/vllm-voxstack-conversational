@@ -27,11 +27,11 @@ RUN python -m pip install --no-cache-dir \
 COPY engines/pocket-tts/server.py engines/pocket-tts/capability.json ./
 COPY engines/harness ./harness
 
-EXPOSE 8000
+EXPOSE 8016
 ENV POCKET_LANGUAGE=english \
-    POCKET_PORT=8000
+    POCKET_PORT=8016
 
 HEALTHCHECK --interval=30s --timeout=10s --retries=5 --start-period=2m \
-  CMD python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=5).read()"
+  CMD python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:8016/health', timeout=5).read()"
 
 CMD ["sh", "-c", "python3 server.py --language \"$POCKET_LANGUAGE\" --port \"$POCKET_PORT\""]
