@@ -72,7 +72,22 @@ class Handler(BaseHTTPRequestHandler):
         verbose = "verbose_json" in str(form.getvalue("response_format", ""))
         try:
             with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
-                tmp.write(payload)
+                # The adapter contract posts raw PCM16 mono (no WAV header);
+                # wrap it as 16 kHz mono so the decoder always sees a WAV.
+                # Real WAV uploads pass through untouched (RIFF sniffed).
+                body = payload
+                if body[:4] != b"RIFF":
+                    import io
+                    import wave
+
+                    buffer = io.BytesIO()
+                    with wave.open(buffer, "wb") as wav:
+                        wav.setnchannels(1)
+                        wav.setsampwidth(2)
+                        wav.setframerate(16000)
+                        wav.writeframes(body)
+                    body = buffer.getvalue()
+                tmp.write(body)
                 path = tmp.name
             try:
                 result = self.server.transcribe(path, language, verbose)  # type: ignore[attr-defined]

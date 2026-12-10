@@ -21,6 +21,7 @@ import json
 import os
 import statistics
 import struct
+from pathlib import Path
 from time import perf_counter
 
 import pytest
@@ -85,6 +86,8 @@ def _tts_record() -> CapabilityRecord:
 
 @pytest.fixture()
 def stt():
+    if not _needs("stt"):
+        return None
     if TARGET == "fake":
         return FakeSTTBackend(_stt_record())
     from app.adapters.registry import get_stt_backend
@@ -94,6 +97,8 @@ def stt():
 
 @pytest.fixture()
 def tts():
+    if not _needs("tts"):
+        return None
     if TARGET == "fake":
         return FakeTTSBackend(_tts_record())
     from app.adapters.registry import get_tts_backend
@@ -108,6 +113,22 @@ def _pcm(seconds: float = 0.25, rate: int = 16000) -> bytes:
     return struct.pack(f"<{len(frames)}h", *(int(round(s * 32767)) for s in frames))
 
 
+def _speech_clip() -> bytes:
+    """Real speech for the round-trip probe.
+
+    A pure tone transcribes to silence on real engines, which proves nothing.
+    Prefer the checked-in Pocket TTS spike output; fall back to the tone
+    (the fake lane answers regardless of content).
+    """
+    candidate = (
+        Path(__file__).resolve().parent.parent
+        / "spikes/006-pocket-tts/results/voices/pocket-en-cpu/en-greeting.wav"
+    )
+    if candidate.exists():
+        return candidate.read_bytes()
+    return _pcm()
+
+
 def _note(probe: str, **fields) -> None:
     REPORT["probes"][probe] = fields
 
@@ -116,7 +137,7 @@ async def test_clause_transcribe_roundtrip(stt) -> None:
     """Clause 4.1: batch transcription returns the final text."""
     if not _needs("stt"):
         pytest.skip("STT not in task scope")
-    result = await stt.transcribe(_pcm())
+    result = await stt.transcribe(_speech_clip())
     assert result.text, "clause 4.1 violated: empty transcript"
     _note("transcribe_roundtrip", chars=len(result.text))
 
