@@ -253,7 +253,11 @@ services:
       STT_TIMEOUT: ${AGENT_STT_TIMEOUT:-120}
       TTS_MODEL: ${AGENT_TTS_MODEL:-}
       TTS_VOICE: ${AGENT_TTS_VOICE:-ryan}
-      TTS_VOICES: ${AGENT_TTS_VOICES:-ryan}
+      # Comma-separated catalog shown in the agent UI dropdown. Names must be
+      # voices the TTS engine actually serves (verified against
+      # Qwen3-TTS-12Hz-0.6B-CustomVoice; unknown names fail with a 400).
+      TTS_VOICES: ${AGENT_TTS_VOICES:-ryan,vivian,aiden,serena,dylan,eric,sohee}
+      # Set to true only for cloning-capable engines (shows the record/upload UI).
       VOICE_CLONING: ${AGENT_VOICE_CLONING:-}
       TTS_LANGUAGE: ${AGENT_TTS_LANGUAGE:-}
       TTS_TIMEOUT: ${AGENT_TTS_TIMEOUT:-120}
