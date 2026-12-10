@@ -63,6 +63,8 @@ class _VoxtralSession:
             raise BackendError(f"unexpected handshake event: {str(event)[:200]!r}")
         update: dict = {"type": "session.update", "model": self._model}
         if self._language:
+            # Forwarded for protocol compatibility; the engine ignores it
+            # (verified byte-identical output across el/en/omitted).
             update["language"] = self._language
         await self._send(update)
         await self._send({"type": "input_audio_buffer.commit"})
@@ -128,7 +130,10 @@ class _VoxtralSession:
                 break
             elif kind == "error":
                 raise BackendError(f"upstream error: {str(event.get('error'))[:300]!r}")
-        return TranscriptionResult(text=text, language=self._language)
+        # Language is honestly None: the engine ignores the language field,
+        # so reporting the requested tag would pretend support (spike 002:
+        # Greek fails silently with transliteration garbage, 101.78% WER).
+        return TranscriptionResult(text=text, language=None)
 
     async def cancel(self, kind: str = "clear-input") -> None:
         # Best effort: tell the server to drop buffered input; the socket

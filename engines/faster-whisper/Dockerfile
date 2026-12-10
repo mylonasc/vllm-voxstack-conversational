@@ -1,0 +1,32 @@
+# faster-whisper baseline serving image (EIFN-06).
+#
+# Established WER baseline: CTranslate2 Whisper (MIT), CPU-friendly.
+# The companion server.py wraps WhisperModel.transcribe in the OpenAI
+# transcriptions contract. Concurrency behavior is unverified — certify
+# under load in EIFN-09 before claiming shared-server at scale.
+FROM python:3.12-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    HF_HOME=/cache/huggingface
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /srv/whisper
+
+RUN python -m pip install --no-cache-dir "faster-whisper"
+
+COPY engines/faster-whisper/server.py ./server.py
+
+EXPOSE 8000
+ENV WHISPER_MODEL_SIZE=base \
+    WHISPER_DEVICE=cpu \
+    WHISPER_COMPUTE_TYPE=int8 \
+    WHISPER_PORT=8000
+
+HEALTHCHECK --interval=30s --timeout=10s --retries=5 --start-period=5m \
+  CMD python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=5).read()"
+
+CMD ["sh", "-c", "python3 server.py --model-size \"$WHISPER_MODEL_SIZE\" --device \"$WHISPER_DEVICE\" --compute-type \"$WHISPER_COMPUTE_TYPE\" --port \"$WHISPER_PORT\""]

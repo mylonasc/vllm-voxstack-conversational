@@ -25,6 +25,7 @@ from app.adapters.base import (
     BackendError,
     CapabilityRecord,
     SynthesisChunk,
+    raise_http_error,
     validate_extras,
 )
 from app.adapters.lane import SingleLaneExecutor
@@ -119,9 +120,10 @@ class LibraTTSAdapter:
                     timeout=httpx.Timeout(self._timeout),
                 ) as response:
                     if response.status_code != 200:
-                        raise BackendError(
-                            "libra synthesis failed: "
-                            f"HTTP {response.status_code}: {response.text[:300]!r}"
+                        raise_http_error(
+                            "libra synthesis",
+                            status=response.status_code,
+                            body=response.text,
                         )
                     async for chunk in self._iter_frames(response):
                         yield chunk

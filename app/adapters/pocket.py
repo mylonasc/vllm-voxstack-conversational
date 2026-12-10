@@ -22,7 +22,12 @@ from collections.abc import AsyncIterator
 
 import httpx
 
-from app.adapters.base import BackendError, SynthesisChunk, validate_extras
+from app.adapters.base import (
+    BackendError,
+    SynthesisChunk,
+    raise_http_error,
+    validate_extras,
+)
 from app.adapters.lane import SingleLaneExecutor
 
 POCKET_VOICES = ("alba", "anna", "estelle", "giovanni", "lola", "juergen", "rafael")
@@ -115,9 +120,10 @@ class PocketTTSAdapter:
                     timeout=httpx.Timeout(self._timeout),
                 ) as response:
                     if response.status_code != 200:
-                        raise BackendError(
-                            "pocket synthesis failed: "
-                            f"HTTP {response.status_code}: {response.text[:300]!r}"
+                        raise_http_error(
+                            "pocket synthesis",
+                            status=response.status_code,
+                            body=response.text,
                         )
                     async for chunk in self._iter_frames(response):
                         yield chunk

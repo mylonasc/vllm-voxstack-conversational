@@ -19,6 +19,7 @@ from app.adapters.qwen_asr import Qwen3ASRSTT
 from app.adapters.stt import STTBackend
 from app.adapters.tts import TTSBackend
 from app.adapters.voxtral import VoxtralRealtimeSTT
+from app.adapters.whisper import FasterWhisperSTT
 
 STT_BACKENDS: dict[str, type[STTBackend]] = {
     "voxtral-realtime": VoxtralRealtimeSTT,
@@ -27,6 +28,7 @@ STT_BACKENDS: dict[str, type[STTBackend]] = {
     "granite-ctc": GraniteCTCSTT,
     "qwen3-asr": Qwen3ASRSTT,
     "nemotron-streaming": NemotronStreamingSTT,
+    "faster-whisper": FasterWhisperSTT,
 }
 
 TTS_BACKENDS: dict[str, type[TTSBackend]] = {
