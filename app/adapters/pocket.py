@@ -74,6 +74,7 @@ class PocketTTSAdapter:
             concurrency="single-lane",
             queue_depth=self._lane.depth,
             transports=("http",),
+            voices=self.voices,
             voice_cloning=True,
             voice_ref_kinds=("name", "audio", "clone"),
             license="cc-by-4.0",
@@ -92,6 +93,7 @@ class PocketTTSAdapter:
         extras: dict | None = None,
     ) -> AsyncIterator[SynthesisChunk]:
         validate_extras(self.capabilities().extras, extras, what="pocket synthesis")
+        self._check_voice(voice)
         payload: dict = {
             "model": self._model,
             "input": text,
@@ -106,6 +108,33 @@ class PocketTTSAdapter:
         async with self._lane.slot():
             async for chunk in self._generate(payload):
                 yield chunk
+
+    def _check_voice(self, voice: str) -> None:
+        """Reject unknown voices before the engine is called (contract §4.2).
+
+        Accepts catalog names, ``clone:`` references (cloning is declared),
+        and audio-prompt references (``hf://`` or local audio paths), which
+        only the server can resolve. Anything else is a typo like ``Chelsie``
+        and fails fast instead of dying server-side.
+        """
+        known = {v.lower() for v in self.voices}
+        if voice.lower() in known:
+            return
+        if voice.startswith("clone:"):
+            if self._record_voice_cloning():
+                return
+            raise BackendError("voice cloning is disabled", code="invalid_voice")
+        if voice.startswith(("hf://", "/", "./", "../")) or voice.lower().endswith(
+            (".wav", ".mp3", ".flac", ".ogg", ".m4a")
+        ):
+            return
+        raise BackendError(f"unknown pocket voice: {voice!r}", code="invalid_voice")
+
+    def _record_voice_cloning(self) -> bool:
+        try:
+            return bool(self.capabilities().voice_cloning)
+        except Exception:
+            return self.supports_voice_cloning
 
     async def _generate(self, payload: dict) -> AsyncIterator[SynthesisChunk]:
         client = self._client or httpx.AsyncClient()
@@ -125,8 +154,21 @@ class PocketTTSAdapter:
                             status=response.status_code,
                             body=response.text,
                         )
+                    from dataclasses import replace
+
+                    seq = 0
+                    seen = 0
                     async for chunk in self._iter_frames(response):
-                        yield chunk
+                        seen += 1
+                        yield replace(chunk, seq=seq)
+                        seq += 1
+                    if seen == 0:
+                        # The server died without emitting audio or [DONE]:
+                        # never resolve a turn as silence.
+                        raise BackendError(
+                            "pocket synthesis returned no audio",
+                            code="internal",
+                        )
             except BackendError:
                 raise
             except httpx.HTTPError as exc:
@@ -139,12 +181,24 @@ class PocketTTSAdapter:
         self, response: httpx.Response
     ) -> AsyncIterator[SynthesisChunk]:
         pending = b""
+        last_rate = 24000
         async for raw in self._raw_chunks(response):
             pending += raw
             while b"\n\n" in pending:
                 frame, pending = pending.split(b"\n\n", 1)
                 chunk = self._parse_frame(frame)
                 if chunk is not None:
+                    if chunk.sample_rate:
+                        last_rate = chunk.sample_rate
+                    elif chunk.final:
+                        chunk = SynthesisChunk(
+                            data=chunk.data,
+                            sample_rate=last_rate,
+                            channels=chunk.channels,
+                            sample_width=chunk.sample_width,
+                            final=True,
+                            seq=chunk.seq,
+                        )
                     yield chunk
         if pending.strip():
             chunk = self._parse_frame(pending)
