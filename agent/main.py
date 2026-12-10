@@ -78,6 +78,33 @@ def create_app(settings: AgentSettings | None = None) -> FastAPI:
         app.state.settings = settings
         app.state.http_client = httpx.AsyncClient(timeout=httpx.Timeout(10.0))
         app.state.started_at = time.time()
+        # Capability-driven selection (EIFN-08): learn the engines' declared
+        # voices/models from the gateway; degrade to static config silently.
+        app.state.engine_capabilities = {}
+        try:
+            from agent.capabilities import fetch_engine_capabilities
+
+            app.state.engine_capabilities = await fetch_engine_capabilities(
+                settings.gateway_base_url,
+                app.state.http_client,
+                api_key=settings.gateway_api_key,
+            )
+            tts_caps = app.state.engine_capabilities.get("tts", {})
+            if tts_caps.get("voices"):
+                from agent.capabilities import resolve_tts_voice
+
+                settings.tts_voice = resolve_tts_voice(
+                    settings.tts_voice,
+                    [str(v) for v in tts_caps["voices"]],
+                    cloning_ok=settings.voice_cloning,
+                )
+                logger.info(
+                    "Gateway TTS catalog: %s (effective voice %s)",
+                    ", ".join(str(v) for v in tts_caps["voices"]),
+                    settings.tts_voice,
+                )
+        except Exception:
+            logger.warning("Engine capability probe failed", exc_info=True)
         logger.info(
             "Starting %s v%s (gateway=%s, llm=%s, openai=%s)",
             settings.app_name,
@@ -167,8 +194,13 @@ def create_app(settings: AgentSettings | None = None) -> FastAPI:
 
         settings: AgentSettings = request.app.state.settings
         store: VoiceStore = request.app.state.voice_store
+        caps = getattr(request.app.state, "engine_capabilities", {}) or {}
+        tts_caps = caps.get("tts") or {}
+        # Prefer the engine-declared catalog when the gateway served one;
+        # fall back to the operator-configured list otherwise.
+        voices = list(tts_caps.get("voices") or settings.tts_voice_list)
         return {
-            "voices": settings.tts_voice_list,
+            "voices": voices,
             "cloned": store.list() if settings.voice_cloning else [],
             "voice_cloning": settings.voice_cloning,
             "current": settings.tts_voice,
