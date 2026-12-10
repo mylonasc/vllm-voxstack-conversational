@@ -9,7 +9,7 @@ spike defines one around `AutoModelForCTC`.
 - **Streaming:** DIY block-chunked prefix decoding gives first partials in
   ~8 ms on GPU, but partial *stability* is unevaluated — undeclared until
   proven.
-- **Serving:** custom transformers server (spike 004); `shared-server`.
+- **Serving:** `engines/granite-turboctc/Dockerfile` (transformers, `DEVICE=cuda|cpu`).
 - **Adapter:** `granite-ctc` (`app/adapters/granite.py`).
 - **License:** Apache-2.0.
 - **Evidence:** spike 004.
