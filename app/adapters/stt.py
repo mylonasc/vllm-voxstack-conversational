@@ -1,25 +1,37 @@
-"""Speech-to-text backend interface.
+"""Speech-to-text backend interface (realtime-first).
 
 Every STT engine implements :class:`STTBackend.transcribe` (whole-file
-batch).  Realtime engines additionally implement :meth:`STTBackend.open_stream`
+batch, dispatched natively — never by replaying through a realtime socket).
+Realtime engines additionally implement :meth:`STTBackend.open_stream`
 which returns a session: audio is appended in PCM16 chunks, partial
-transcripts stream through an ``on_partial`` callback, and
-:meth:`STTStreamSession.finalize` resolves the final
-:class:`~app.adapters.base.TranscriptionResult`.
+hypotheses stream as :class:`TranscriptionDelta` (revisable by segment id,
+never assumed append-only), and :meth:`STTStreamSession.finalize` resolves
+the final :class:`~app.adapters.base.TranscriptionResult`.
 
-Engines get a say through capability flags only — callers branch on
-``supports_streaming`` / ``supports_word_timestamps``, never on model names.
+Engines get a say through capability records only — callers branch on
+``capabilities()``, never on model names. ``on_partial(str)`` is kept for
+backward compatibility; new code uses ``on_delta``.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from typing import Protocol
+from collections.abc import Callable, Mapping
+from typing import Any, Protocol
 
-from app.adapters.base import BackendError, TranscriptionResult
+from app.adapters.base import (
+    BackendError,
+    CancelKind,
+    CapabilityRecord,
+    TranscriptionDelta,
+    TranscriptionResult,
+)
 
 # Gateway-internal PCM convention, mirroring ``SAMPLE_RATE`` in app/config.py.
 SAMPLE_RATE = 16000
+
+# Legacy text-only partial callback (kept; new code prefers on_delta).
+PartialCallback = Callable[[str], None]
+DeltaCallback = Callable[[TranscriptionDelta], None]
 
 
 class STTStreamSession(Protocol):
@@ -37,6 +49,10 @@ class STTStreamSession(Protocol):
         """Close the turn's input and wait for the final transcript."""
         ...  # pragma: no cover - interface
 
+    async def cancel(self, kind: CancelKind = "clear-input") -> None:
+        """Best-effort cancel; default no-op for backends without support."""
+        ...  # pragma: no cover - interface
+
 
 class STTBackend(Protocol):
     """Client for one STT engine's serving API."""
@@ -45,17 +61,27 @@ class STTBackend(Protocol):
     supports_streaming: bool
     supports_word_timestamps: bool
 
+    def capabilities(self) -> CapabilityRecord:
+        """Versioned capability profile (epic §4.4); defaults derived."""
+        ...  # pragma: no cover - interface
+
+    async def warm(self) -> None:
+        """Idempotent warmup; gates /ready. Default no-op."""
+        ...  # pragma: no cover - interface
+
     async def transcribe(
         self,
         audio: bytes,
         *,
         sample_rate: int = SAMPLE_RATE,
         language: str | None = None,
+        extras: Mapping[str, Any] | None = None,
     ) -> TranscriptionResult:
         """Transcribe one complete PCM16-mono clip.
 
         ``audio`` is raw PCM16 samples (no WAV header); ``sample_rate`` is
         its rate.  Backends that need another format transcode internally.
+        Dispatched natively to the batch endpoint; never via realtime replay.
         """
         ...  # pragma: no cover - interface
 
@@ -63,7 +89,9 @@ class STTBackend(Protocol):
         self,
         *,
         language: str | None = None,
-        on_partial: Callable[[str], None] | None = None,
+        on_partial: PartialCallback | None = None,
+        on_delta: DeltaCallback | None = None,
+        extras: Mapping[str, Any] | None = None,
     ) -> STTStreamSession:
         """Open a realtime session.  Raises :class:`BackendError` unless
         ``supports_streaming``."""

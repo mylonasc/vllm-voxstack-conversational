@@ -53,12 +53,34 @@ class PocketTTSAdapter:
     def _headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self._api_key}"} if self._api_key else {}
 
+    def capabilities(self):  # type: ignore[no-untyped-def]
+        from app.adapters.base import CapabilityRecord
+
+        return CapabilityRecord(
+            id=f"pocket/{self._model}",
+            tasks=("synthesize",),
+            input_streaming="complete",
+            output_streaming="generation-streaming",
+            partials="native",
+            turn_ownership="external",
+            concurrency="single-lane",
+            queue_depth=4,
+            transports=("http",),
+            voice_cloning=True,
+            voice_ref_kinds=("name", "audio", "clone"),
+            license="cc-by-4.0",
+        )
+
+    async def warm(self) -> None:
+        return None
+
     async def synthesize(
         self,
         text: str,
         *,
         voice: str,
         language: str | None = None,
+        extras: dict | None = None,
     ) -> AsyncIterator[SynthesisChunk]:
         payload: dict = {
             "model": self._model,

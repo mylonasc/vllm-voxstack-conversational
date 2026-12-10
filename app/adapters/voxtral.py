@@ -14,7 +14,12 @@ import base64
 import json
 from collections.abc import Callable
 
-from app.adapters.base import BackendError, TranscriptionResult
+from app.adapters.base import (
+    BackendError,
+    CapabilityRecord,
+    TranscriptionDelta,
+    TranscriptionResult,
+)
 from app.adapters.stt import SAMPLE_RATE, STTStreamSession
 
 
@@ -39,6 +44,7 @@ class _VoxtralSession:
         model: str,
         language: str | None,
         on_partial: Callable[[str], None] | None,
+        on_delta: Callable[[TranscriptionDelta], None] | None = None,
         timeout: float,
     ) -> None:
         self._connection_cm = connection_cm
@@ -46,6 +52,7 @@ class _VoxtralSession:
         self._model = model
         self._language = language
         self._on_partial = on_partial
+        self._on_delta = on_delta
         self._timeout = timeout
 
     async def __aenter__(self) -> _VoxtralSession:
@@ -107,14 +114,29 @@ class _VoxtralSession:
             event = await self._recv()
             kind = event.get("type")
             if kind == "transcription.delta":
-                if self._on_partial and event.get("delta"):
-                    self._on_partial(str(event["delta"]))
+                delta = str(event.get("delta", ""))
+                if delta:
+                    if self._on_partial:
+                        self._on_partial(delta)
+                    if self._on_delta:
+                        self._on_delta(
+                            TranscriptionDelta(text=delta, language=self._language)
+                        )
             elif kind == "transcription.done":
                 text = str(event.get("text", ""))
                 break
             elif kind == "error":
                 raise BackendError(f"upstream error: {str(event.get('error'))[:300]!r}")
         return TranscriptionResult(text=text, language=self._language)
+
+    async def cancel(self, kind: str = "clear-input") -> None:
+        # Best effort: tell the server to drop buffered input; the socket
+        # stays usable. Model-side generation cannot be aborted here.
+        try:
+            if self._connection is not None:
+                await self._send({"type": "input_audio_buffer.clear"})
+        except Exception:
+            pass
 
 
 class VoxtralRealtimeSTT:
@@ -152,16 +174,37 @@ class VoxtralRealtimeSTT:
         except Exception as exc:
             raise BackendError(f"{type(exc).__name__}: {exc}") from exc
 
+    def capabilities(self) -> CapabilityRecord:
+        return CapabilityRecord(
+            id=f"voxtral/{self._model}",
+            tasks=("transcribe-batch", "transcribe-streaming"),
+            input_streaming="segmented",
+            output_streaming="generation-streaming",
+            partials="native",
+            turn_ownership="external",
+            overlap=False,
+            timestamps="none",
+            concurrency="shared-server",
+            transports=("websocket",),
+            license="apache-2.0",
+        )
+
+    async def warm(self) -> None:
+        return None
+
     def open_stream(
         self,
         *,
         language: str | None = None,
         on_partial: Callable[[str], None] | None = None,
+        on_delta: Callable[[TranscriptionDelta], None] | None = None,
+        extras: dict | None = None,
     ) -> STTStreamSession:
         return _VoxtralSession(  # type: ignore[return-value]
             self._connect(),
             model=self._model,
             language=language,
             on_partial=on_partial,
+            on_delta=on_delta,
             timeout=self._timeout,
         )

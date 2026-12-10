@@ -20,7 +20,13 @@ from collections.abc import AsyncIterator
 import httpx
 
 from app.adapters.audio import parse_wav_header
-from app.adapters.base import BackendError, SynthesisChunk, TranscriptionResult, Word
+from app.adapters.base import (
+    BackendError,
+    CapabilityRecord,
+    SynthesisChunk,
+    TranscriptionResult,
+    Word,
+)
 from app.adapters.stt import SAMPLE_RATE
 
 
@@ -61,6 +67,22 @@ class OpenAITranscriptionsSTT:
         """Batch-only endpoint: streaming is not supported."""
         raise BackendError(f"{self.name} does not support streaming")
 
+    def capabilities(self) -> CapabilityRecord:
+        return CapabilityRecord(
+            id=f"openai/{self._model}",
+            tasks=("transcribe-batch",),
+            input_streaming="complete",
+            output_streaming="buffered",
+            partials="none",
+            turn_ownership="external",
+            timestamps="word",
+            concurrency="shared-server",
+            transports=("http",),
+        )
+
+    async def warm(self) -> None:
+        return None
+
     async def transcribe(
         self,
         audio: bytes,
@@ -68,6 +90,7 @@ class OpenAITranscriptionsSTT:
         sample_rate: int = SAMPLE_RATE,
         language: str | None = None,
         prompt: str | None = None,
+        extras: dict | None = None,
         **extra: str,
     ) -> TranscriptionResult:
         from app.adapters.audio import resample_mono
@@ -79,6 +102,8 @@ class OpenAITranscriptionsSTT:
             data["language"] = language
         if prompt:
             data["prompt"] = prompt
+        if extras:
+            data.update({k: str(v) for k, v in extras.items()})
         data.update(extra)
         files = {"file": ("audio.pcm", audio, "audio/x-pcm")}
 
@@ -148,12 +173,28 @@ class OpenAISpeechTTS:
     def _headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self._api_key}"} if self._api_key else {}
 
+    def capabilities(self) -> CapabilityRecord:
+        return CapabilityRecord(
+            id=f"openai/{self._model}",
+            tasks=("synthesize",),
+            input_streaming="complete",
+            output_streaming="generation-streaming",
+            partials="native",
+            turn_ownership="external",
+            concurrency="shared-server",
+            transports=("http",),
+        )
+
+    async def warm(self) -> None:
+        return None
+
     async def synthesize(
         self,
         text: str,
         *,
         voice: str,
         language: str | None = None,
+        extras: dict | None = None,
     ) -> AsyncIterator[SynthesisChunk]:
         payload: dict = {
             "model": self._model,

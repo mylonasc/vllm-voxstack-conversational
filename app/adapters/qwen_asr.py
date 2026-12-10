@@ -33,10 +33,12 @@ class Qwen3ASRSTT(OpenAITranscriptionsSTT):
         sample_rate: int = SAMPLE_RATE,
         language: str | None = None,
         prompt: str | None = None,
+        extras: dict | None = None,
     ):
         return await super().transcribe(
             audio,
             sample_rate=sample_rate,
             language=language,
             prompt=prompt or self._prompt,
+            extras=extras,
         )

@@ -25,8 +25,13 @@ from __future__ import annotations
 
 from app.adapters.base import (
     BackendError,
+    CancelKind,
+    CapabilityRecord,
+    Segment,
     SynthesisChunk,
+    TranscriptionDelta,
     TranscriptionResult,
+    VoiceRef,
     Word,
 )
 from app.adapters.registry import (
@@ -42,13 +47,18 @@ from app.adapters.tts import TTSBackend
 
 __all__ = [
     "BackendError",
+    "CancelKind",
+    "CapabilityRecord",
+    "Segment",
     "STT_BACKENDS",
     "TTS_BACKENDS",
     "STTBackend",
     "STTStreamSession",
     "SynthesisChunk",
     "TTSBackend",
+    "TranscriptionDelta",
     "TranscriptionResult",
+    "VoiceRef",
     "Word",
     "get_stt_backend",
     "get_tts_backend",

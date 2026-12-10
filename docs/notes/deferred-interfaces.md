@@ -63,8 +63,8 @@ path moves to a Pipecat client transport.
 
 ## 2. The intra-pipeline edge: RCS
 
-**Revisit when:** a TTS backend can actually declare deliveries/sounds, or an
-STT backend can emit perception. Until then there is nothing to carry.
+**Revisit when:** a TTS backend can actually declare deliveries/sounds. STT
+perception is already optionally in the epic (§4.1); expression stays out.
 
 RCS (Real-time Context Standard, 0.1 alpha, implemented in Pipecat 1.15+ and
 surfaced to clients over RTVI 2.3+) standardizes what models in the chain pass
@@ -76,9 +76,9 @@ should be said.
 
 If adopted, the changes to the engine contracts are additive:
 
-- **Transcribe gains an optional `perception` object**
-  (`[{name, labels|value}]` with declared vocabularies) instead of smuggling
-  markup into `text`. A backend with no acoustic classifier omits it.
+- **Transcribe perception is already reserved** in epic §4.1 as an optional
+  `perception` object (`[{name, labels|value}]` with declared vocabularies)
+  alongside `text`. SenseVoice-class backends populate it; others omit it.
 - **Synthesize treats RCS markup as valid input** and declares which
   deliveries/sounds it performs in its capability record (`deliveries`,
   `sounds`, `pauses`, `emphasis`, `free_text`). Unknown tags are stripped,
@@ -90,32 +90,28 @@ the markup must stay behind an adapter and out of stored transcripts and the
 public schema; and RCS does not define how declarations reach the models — that
 wiring is ours to choose.
 
-## 3. Fused models (e.g. Gemma 4 E2B and similar)
+## 3. Fused models and duplex (partly promoted)
 
-**Revisit when:** we attempt the first fused integration, which should be the
-forcing function that decides whether the realtime contract gains a fused mode
-or a separate endpoint family.
+Turn-based fusion and native duplex profiles are in the epic (§4.3, §4.7);
+only turn-free continuous transformation stays deferred.
 
-"Fused" covers two related futures: (a) a single model that does STT + agent
-reasoning (encoder fused to the LLM, e.g. Gemma-class audio-understanding
-models), and (b) full end-to-end realtime models (speech in, speech out,
-turn-taking internal). Both break the assumption that transcription, reasoning
-and synthesis are separable calls.
+**In scope now:** audio-native reasoning with external TTS
+(`POST /v1/chat/completions` audio-in, e.g. Gemma 4 E2B, Qwen3-Omni),
+turn-based omni sessions (transcript + audio on one externally managed
+session), and native duplex (model-owned turns, overlap, concurrent I/O —
+MiniCPM-o 4.5, PersonaPlex, Moshi class). The forcing-function rule still
+applies: validate each profile with one integration before generalizing.
 
-Deliberately unsolved in advance; instead narrowed to concrete questions:
-
-- If the fused model still exposes an offline transcription entry point (à la
-  Qwen3-ASR's `apply_transcription_request` on an omni backbone), the
-  transcribe contract covers day one unchanged; only streaming needs thought.
-- If turn-taking lives inside the model, the realtime contract needs a
-  **fused session** mode: the server emits transcript *and* audio events on one
-  stream, and the gateway forwards rather than orchestrates. Open questions:
-  partial stability, interruption latency, timestamp availability, and whether
-  voice is a parameter at all.
-- Hotwords/context become system prompts; voice selection may disappear
-  entirely (intrinsic voice) or move server-side.
+**Still deferred:** continuous speech-to-speech translation without
+conversational turns (Hibiki class). The `continuous-transform` profile is
+reserved in §4.3; implement it when a translation integration forces the
+source/target timing and context questions.
 
 ## 4. Generated deployment from manifests
+
+**Custom images are in scope** (epic §4.6: `engines/<family>/Dockerfile` +
+public image + compose wiring + `/health` + `/ready` + `/v1/models`). What
+stays deferred is *generating* that wiring from manifests.
 
 **Revisit when:** `EIFN-08` makes the capability record the source of truth.
 

@@ -37,9 +37,12 @@ class NemotronStreamingSTT(OpenAITranscriptionsSTT):
         sample_rate: int = SAMPLE_RATE,
         language: str | None = None,
         chunk_ms: int | None = None,
+        extras: dict | None = None,
     ):
         chunk = chunk_ms or self._chunk_ms
         extra: dict[str, str] = {"chunk_ms": str(chunk)} if chunk else {}
+        if extras:
+            extra.update({k: str(v) for k, v in extras.items()})
         return await super().transcribe(
             audio,
             sample_rate=sample_rate,

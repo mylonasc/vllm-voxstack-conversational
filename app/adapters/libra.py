@@ -58,6 +58,7 @@ class LibraTTSAdapter:
         *,
         voice: str,
         language: str | None = None,
+        extras: dict | None = None,
     ) -> AsyncIterator[SynthesisChunk]:
         payload: dict = {
             "model": self._model,
@@ -68,6 +69,8 @@ class LibraTTSAdapter:
         }
         if language:
             payload["language"] = language
+        if extras and isinstance(extras.get("style"), str):
+            payload["style"] = extras["style"]
 
         client = self._client or httpx.AsyncClient()
         close = self._client is None
