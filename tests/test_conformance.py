@@ -85,6 +85,8 @@ def _tts_record() -> CapabilityRecord:
 
 @pytest.fixture()
 def stt():
+    if not _needs("stt"):
+        return None
     if TARGET == "fake":
         return FakeSTTBackend(_stt_record())
     from app.adapters.registry import get_stt_backend
@@ -94,6 +96,8 @@ def stt():
 
 @pytest.fixture()
 def tts():
+    if not _needs("tts"):
+        return None
     if TARGET == "fake":
         return FakeTTSBackend(_tts_record())
     from app.adapters.registry import get_tts_backend
