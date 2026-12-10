@@ -1,7 +1,7 @@
 # EPIC: Engine interface unification (transcribe / synthesize / realtime)
 
 **Status:** accepted · **Delivery:** slices `EIFN-01`…`EIFN-09`, tracked in
-[parent issue #27](../../issues/27) · **Evidence:** spikes 001–007 (`spikes/`)
+[parent issue #27](https://github.com/mylonasc/vllm-voxstack-conversational/issues/27) · **Evidence:** spikes 001–007 (`spikes/`)
 
 **Scope (narrow):** the *engine edge* — the boundary between the agent/gateway
 and a model container. The goal is that any STT or TTS engine becomes
@@ -296,19 +296,19 @@ serving side, and the acceptance criterion is:
 
 ## 8. Delivery slices
 
-Tracked under the parent issue [#27](../../issues/27).
+Tracked under the parent issue [#27](https://github.com/mylonasc/vllm-voxstack-conversational/issues/27).
 
 | ID | Issue | Slice | Depends on |
 | - | - | - | - |
-| `EIFN-01` | [#28](../../issues/28) | Freeze contracts, capability record and error taxonomy as versioned specs + conformance checklist | — |
-| `EIFN-02` | [#29](../../issues/29) | Adapter protocol v2 (§6) with typed errors and a fake engine for tests | `EIFN-01` |
-| `EIFN-03` | [#30](../../issues/30) | Conformance harness (in-process fake + remote target), fast CI lane, adapter overhead budget | `EIFN-01`, `EIFN-02` |
-| `EIFN-04` | [#31](../../issues/31) | Reference adapter: Cohere Transcribe (batch STT, word timestamps) | `EIFN-02`, `EIFN-03` |
-| `EIFN-05` | [#32](../../issues/32) | Reference adapter: Pocket TTS (true streaming, cloning, lock + queue) | `EIFN-02`, `EIFN-03` |
-| `EIFN-06` | [#33](../../issues/33) | Remaining STT adapters: Granite, Qwen3-ASR, Nemotron, Voxtral | `EIFN-04` |
-| `EIFN-07` | [#34](../../issues/34) | Remaining TTS adapters: Qwen3-TTS, Libra | `EIFN-05` |
-| `EIFN-08` | [#35](../../issues/35) | Capability-based routing in agent + gateway (drop model-name branching) | `EIFN-06`, `EIFN-07` |
-| `EIFN-09` | [#36](../../issues/36) | Nightly certification of real containers; publish results to the admin catalog | `EIFN-03`, `EIFN-06`, `EIFN-07` |
+| `EIFN-01` | [#28](https://github.com/mylonasc/vllm-voxstack-conversational/issues/28) | Freeze contracts, capability record and error taxonomy as versioned specs + conformance checklist | — |
+| `EIFN-02` | [#29](https://github.com/mylonasc/vllm-voxstack-conversational/issues/29) | Adapter protocol v2 (§6) with typed errors and a fake engine for tests | `EIFN-01` |
+| `EIFN-03` | [#30](https://github.com/mylonasc/vllm-voxstack-conversational/issues/30) | Conformance harness (in-process fake + remote target), fast CI lane, adapter overhead budget | `EIFN-01`, `EIFN-02` |
+| `EIFN-04` | [#31](https://github.com/mylonasc/vllm-voxstack-conversational/issues/31) | Reference adapter: Cohere Transcribe (batch STT, word timestamps) | `EIFN-02`, `EIFN-03` |
+| `EIFN-05` | [#32](https://github.com/mylonasc/vllm-voxstack-conversational/issues/32) | Reference adapter: Pocket TTS (true streaming, cloning, lock + queue) | `EIFN-02`, `EIFN-03` |
+| `EIFN-06` | [#33](https://github.com/mylonasc/vllm-voxstack-conversational/issues/33) | Remaining STT adapters: Granite, Qwen3-ASR, Nemotron, Voxtral | `EIFN-04` |
+| `EIFN-07` | [#34](https://github.com/mylonasc/vllm-voxstack-conversational/issues/34) | Remaining TTS adapters: Qwen3-TTS, Libra | `EIFN-05` |
+| `EIFN-08` | [#35](https://github.com/mylonasc/vllm-voxstack-conversational/issues/35) | Capability-based routing in agent + gateway (drop model-name branching) | `EIFN-06`, `EIFN-07` |
+| `EIFN-09` | [#36](https://github.com/mylonasc/vllm-voxstack-conversational/issues/36) | Nightly certification of real containers; publish results to the admin catalog | `EIFN-03`, `EIFN-06`, `EIFN-07` |
 
 ```mermaid
 graph LR
