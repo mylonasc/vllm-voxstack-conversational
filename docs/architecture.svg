@@ -37,15 +37,15 @@
   <rect x="24" y="170" width="218" height="180" rx="12" class="box"/>
   <rect x="24" y="170" width="5" height="180" rx="2.5" fill="#41d18f"/>
   <text x="42" y="198" class="title">Browser clients</text>
-  <text x="42" y="218" class="port-ui">:5174 (static demo pages)</text>
+  <text x="42" y="218" class="port-ui">:5173 (static demo pages)</text>
   <text x="42" y="244" class="sub">index.html — mic → /v1/stream</text>
   <text x="42" y="264" class="sub">tts.html — /v1/audio/speech</text>
   <text x="42" y="284" class="sub">agent.html — /ws + /events</text>
   <text x="42" y="312" class="sub">raw PCM16 in, audio out</text>
 
   <!-- Gateway (core) -->
-  <rect x="284" y="120" width="250" height="252" rx="12" class="box"/>
-  <rect x="284" y="120" width="5" height="252" rx="2.5" fill="#6ea8fe"/>
+  <rect x="284" y="120" width="250" height="232" rx="12" class="box"/>
+  <rect x="284" y="120" width="5" height="232" rx="2.5" fill="#6ea8fe"/>
   <text x="302" y="148" class="title">Gateway</text>
   <text x="410" y="148" class="port-core">:8100</text>
   <text x="302" y="172" class="sub">WS /v1/stream — simple PCM</text>
@@ -53,11 +53,10 @@
   <text x="302" y="212" class="sub">POST /v1/audio/transcriptions</text>
   <text x="302" y="232" class="sub">POST /v1/audio/speech</text>
   <text x="302" y="252" class="sub">POST /v1/voices — clone:&lt;id&gt;</text>
-  <text x="302" y="272" class="sub">GET /health · warm-gated /ready</text>
+  <text x="302" y="272" class="sub">ANY /engines/* — engine proxy</text>
   <text x="302" y="292" class="sub">GET /v1/models + capabilities</text>
-  <text x="302" y="316" class="sub">auth · CORS · session limits</text>
-  <text x="302" y="336" class="sub">reads state.json + state-tts.json</text>
-  <text x="302" y="356" class="sub">typed errors · ffmpeg batch</text>
+  <text x="302" y="312" class="sub">GET /health · warm-gated /ready</text>
+  <text x="302" y="332" class="sub">auth · limits · typed errors</text>
 
   <!-- Agent (core) -->
   <rect x="284" y="390" width="250" height="170" rx="12" class="box"/>
@@ -71,38 +70,23 @@
   <text x="302" y="522" class="sub">custom STT/TTS services</text>
   <text x="302" y="544" class="sub">voices resolved via /v1/models</text>
 
-  <!-- STT engine (core) -->
+  <!-- vLLM engines (core) -->
   <rect x="584" y="60" width="270" height="150" rx="12" class="box"/>
   <rect x="584" y="60" width="5" height="150" rx="2.5" fill="#6ea8fe"/>
-  <text x="602" y="88" class="title">vLLM engine · STT</text>
-  <text x="776" y="88" class="port-core">:8000</text>
-  <text x="602" y="112" class="sub">mistralai/Voxtral-Mini-4B…</text>
-  <text x="602" y="132" class="sub">tokenizer-mode mistral · 4k ctx</text>
-  <text x="602" y="152" class="sub">supervisor owns `vllm serve`</text>
-  <text x="602" y="172" class="sub">control plane :8001 (internal)</text>
-  <text x="602" y="194" class="sub">state → state.json</text>
-
-  <!-- TTS engine (core) -->
-  <rect x="584" y="250" width="270" height="160" rx="12" class="box"/>
-  <rect x="584" y="250" width="5" height="160" rx="2.5" fill="#6ea8fe"/>
-  <text x="602" y="278" class="title">vLLM engine · TTS</text>
-  <text x="776" y="278" class="port-core">:8002</text>
-  <text x="602" y="302" class="sub">Qwen3-TTS-12Hz-0.6B-CustomVoice</text>
-  <text x="602" y="322" class="sub">vLLM-Omni `--omni` runtime</text>
-  <text x="602" y="342" class="sub">fused single-stage deploy</text>
-  <text x="602" y="362" class="sub">supervisor :8001 (internal)</text>
-  <text x="602" y="384" class="sub">state → state-tts.json</text>
+  <text x="602" y="88" class="title">vLLM engines</text>
+  <text x="602" y="112" class="sub">STT :8000 · TTS :8002 (Omni)</text>
+  <text x="602" y="132" class="sub">Voxtral realtime · Qwen3-TTS</text>
+  <text x="602" y="152" class="sub">Cohere: dedicated vLLM image</text>
+  <text x="602" y="172" class="sub">supervisor :8001 · one model each</text>
 
   <!-- Custom engines (core) -->
-  <rect x="584" y="415" width="270" height="170" rx="12" class="box"/>
-  <rect x="584" y="415" width="5" height="170" rx="2.5" fill="#6ea8fe"/>
-  <text x="602" y="443" class="title">Custom engines · harness</text>
-  <text x="602" y="467" class="sub">faster-whisper :8019 · CPU</text>
-  <text x="602" y="487" class="sub">pocket-tts :8016 · CPU</text>
-  <text x="602" y="507" class="sub">granite :8007 · qwen3-asr :8012</text>
-  <text x="602" y="527" class="sub">nemotron :8018 · libra :8005</text>
-  <text x="602" y="547" class="sub">Cohere: dedicated vLLM image</text>
-  <text x="602" y="567" class="sub">health · /ready · /v1/models</text>
+  <rect x="584" y="230" width="270" height="140" rx="12" class="box"/>
+  <rect x="584" y="230" width="5" height="140" rx="2.5" fill="#6ea8fe"/>
+  <text x="602" y="258" class="title">Custom engines · harness</text>
+  <text x="602" y="282" class="sub">transcribe · synthesize · voices</text>
+  <text x="602" y="302" class="sub">CPU-first · on-demand GPU</text>
+  <text x="602" y="322" class="sub">health · /ready · /v1/models</text>
+  <text x="602" y="342" class="sub">detail: architecture-engines.svg</text>
 
   <!-- Admin (UI) -->
   <rect x="904" y="60" width="232" height="130" rx="12" class="box"/>
@@ -128,15 +112,14 @@
   <line x1="242" y1="282" x2="284" y2="300" class="edge-ui" marker-end="url(#arrow-ui)"/>
   <text x="244" y="274" class="edge-label">HTTP</text>
 
-  <!-- Edges: core -> core -->
+  <!-- Edges: core -> engines -->
   <line x1="534" y1="200" x2="584" y2="140" class="edge-core" marker-end="url(#arrow-core)"/>
   <text x="582" y="152" text-anchor="end" class="edge-label">realtime + batch</text>
-  <line x1="534" y1="236" x2="584" y2="320" class="edge-core" marker-end="url(#arrow-core)"/>
-  <text x="500" y="318" class="edge-label">audio/speech</text>
-  <line x1="534" y1="340" x2="584" y2="470" class="edge-core" marker-end="url(#arrow-core)"/>
-  <text x="538" y="408" class="edge-label">transcribe + synthesize</text>
-  <line x1="420" y1="390" x2="420" y2="373" class="edge-core" marker-end="url(#arrow-core)"/>
-  <text x="428" y="376" class="edge-label">speech API</text>
+  <line x1="534" y1="236" x2="584" y2="180" class="edge-core" marker-end="url(#arrow-core)"/>
+  <text x="560" y="200" class="edge-label">audio/speech</text>
+  <line x1="534" y1="330" x2="584" y2="350" class="edge-core" marker-end="url(#arrow-core)"/>
+  <line x1="420" y1="390" x2="420" y2="353" class="edge-core" marker-end="url(#arrow-core)"/>
+  <text x="428" y="372" class="edge-label">speech API</text>
 
   <!-- Edge: core -> external -->
   <path d="M 534 500 L 903 500 L 903 360" class="edge-ext" marker-end="url(#arrow-ext)"/>
@@ -145,8 +128,8 @@
   <!-- Edges: UI control plane -->
   <line x1="904" y1="125" x2="855" y2="125" class="edge-ctl" marker-end="url(#arrow-dim)"/>
   <text x="768" y="50" class="edge-label">control</text>
-  <line x1="904" y1="155" x2="855" y2="330" class="edge-ctl" marker-end="url(#arrow-dim)"/>
-  <text x="776" y="240" class="edge-label">control</text>
+  <line x1="904" y1="185" x2="855" y2="185" class="edge-ctl" marker-end="url(#arrow-dim)"/>
+  <text x="880" y="198" text-anchor="middle" class="edge-label">control</text>
 
   <!-- Legend -->
   <circle cx="580" cy="612" r="5" fill="#6ea8fe"/>
@@ -157,6 +140,6 @@
   <text x="902" y="616" class="legend">user interface</text>
 
   <!-- Footnote -->
-  <text x="24" y="642" class="note">vLLM serves one model per process — the supervisor owns `vllm serve`. Custom engines run one container each behind the shared harness (health · warm-gated /ready · /v1/models).</text>
-  <text x="24" y="660" class="note">Shared volumes: hf-cache (weights), vllm-admin (state.json + state-tts.json). Single shared GPU: vLLM pair resident; GPU custom engines run one at a time.</text>
+  <text x="24" y="642" class="note">vLLM serves one model per process — the supervisor owns `vllm serve`. Custom engines: one container each behind the shared harness.</text>
+  <text x="24" y="660" class="note">Shared volumes: hf-cache (weights), vllm-admin (state.json + state-tts.json). Single shared GPU: vLLM pair resident, GPU custom engines run one at a time.</text>
 </svg>

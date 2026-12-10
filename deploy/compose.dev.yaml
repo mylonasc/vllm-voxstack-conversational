@@ -1,0 +1,19 @@
+# Local development overrides: bind engine ports to the host.
+#
+# The base compose.yaml exposes only the public surface (gateway :8100,
+# agent :8103, admin :8101 on localhost). Engines are reachable over the
+# compose network by service name. Use this file when you need direct
+# host access to an engine (spike benches, curl debugging):
+#
+#   docker compose -f deploy/compose.yaml -f deploy/compose.dev.yaml up
+#
+# Canonical host ports live in engines/ports.py; keep these in sync
+# (tests/test_ports_registry.py enforces it).
+
+services:
+  vllm:
+    ports:
+      - "8000:8000"
+  vllm-tts:
+    ports:
+      - "8002:8000"

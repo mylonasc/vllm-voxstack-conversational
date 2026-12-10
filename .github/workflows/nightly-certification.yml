@@ -62,7 +62,7 @@ jobs:
           - engine: cohere-transcribe
             dockerfile: engines/cohere-transcribe/Dockerfile
             image: voxstack-cohere:nightly
-            port: 8005
+            port: 8021
             container_port: 8000
             health: /health
             model: cohere

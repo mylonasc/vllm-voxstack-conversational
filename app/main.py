@@ -305,6 +305,111 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"object": "list", "data": entries}
 
     # ------------------------------------------------------------------
+    # Engine proxy: one front door for every custom engine (/engines/*)
+    # ------------------------------------------------------------------
+    @app.get("/engines", dependencies=[Depends(require_api_key)])
+    async def list_engines() -> dict[str, object]:
+        from app.config import ENGINE_FAMILIES
+
+        return {
+            "object": "list",
+            "data": [
+                {
+                    "id": family,
+                    "object": "engine",
+                    "url": settings.engine_base_url(family),
+                }
+                for family in ENGINE_FAMILIES
+            ],
+        }
+
+    @app.api_route(
+        "/engines/{family}/{path:path}",
+        methods=["GET", "POST", "PUT", "DELETE"],
+        dependencies=[Depends(require_api_key)],
+    )
+    async def proxy_engine(family: str, path: str, request: Request) -> Response:
+        from app.config import ENGINE_FAMILIES
+
+        if family not in ENGINE_FAMILIES:
+            return JSONResponse(
+                status_code=404,
+                content={
+                    "message": f"Unknown engine family: {family}",
+                    "code": "unsupported_capability",
+                    "retryable": False,
+                },
+            )
+        upstream = f"{settings.engine_base_url(family)}/{path}"
+        if request.url.query:
+            upstream += f"?{request.url.query}"
+        # Bounded body read: content-length gate first, then a capped stream
+        # so chunked uploads cannot OOM the gateway.
+        try:
+            declared = int(request.headers.get("content-length", "") or 0)
+        except ValueError:
+            declared = 0
+        if declared > settings.max_upload_bytes:
+            return JSONResponse(
+                status_code=413,
+                content={
+                    "message": "Upload exceeds the configured limit",
+                    "code": "audio_too_long",
+                    "retryable": False,
+                },
+            )
+        parts: list[bytes] = []
+        total = 0
+        async for piece in request.stream():
+            total += len(piece)
+            if total > settings.max_upload_bytes:
+                return JSONResponse(
+                    status_code=413,
+                    content={
+                        "message": "Upload exceeds the configured limit",
+                        "code": "audio_too_long",
+                        "retryable": False,
+                    },
+                )
+            parts.append(piece)
+        body = b"".join(parts)
+        # Never forward client credentials upstream; engines on the trusted
+        # network are open (per-engine keys are a follow-up).
+        skip = {"host", "connection", "transfer-encoding", "content-length",
+                "authorization", "x-api-key"}
+        forwarded = {k: v for k, v in request.headers.items() if k.lower() not in skip}
+        client: httpx.AsyncClient = request.app.state.http_client
+        timeout = httpx.Timeout(settings.upstream_connect_timeout,
+                                read=settings.engine_proxy_timeout)
+        try:
+            upstream_request = client.build_request(
+                request.method, upstream, headers=forwarded, content=body,
+                timeout=timeout,
+            )
+            upstream_response = await client.send(upstream_request, stream=True)
+        except httpx.HTTPError as exc:
+            return JSONResponse(
+                status_code=502,
+                content={
+                    "message": f"Engine {family} unreachable: {exc}",
+                    "code": "internal",
+                    "retryable": True,
+                },
+            )
+        media = upstream_response.headers.get("content-type", "application/octet-stream")
+
+        async def relay() -> AsyncIterator[bytes]:
+            async for chunk in upstream_response.aiter_raw():
+                yield chunk
+
+        return StreamingResponse(
+            relay(),
+            status_code=upstream_response.status_code,
+            media_type=media,
+            background=BackgroundTask(upstream_response.aclose),
+        )
+
+    # ------------------------------------------------------------------
     # Realtime WebSockets
     # ------------------------------------------------------------------
     @app.websocket("/v1/realtime")

@@ -38,8 +38,8 @@ services:
       SUPERVISOR_API_KEY: ${SUPERVISOR_API_KEY:-}
       SUPERVISOR_LOG_LINES: ${SUPERVISOR_LOG_LINES:-800}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
-    ports:
-      - "8000:8000"
+    # No host port here: the gateway reaches vLLM over the compose network
+    # (http://vllm:8000). Bind it locally with deploy/compose.dev.yaml.
     volumes:
       - hf-cache:/cache/huggingface
       - vllm-cache:/cache
@@ -105,8 +105,8 @@ services:
       SUPERVISOR_API_KEY: ${SUPERVISOR_API_KEY:-}
       SUPERVISOR_LOG_LINES: ${SUPERVISOR_LOG_LINES:-800}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
-    ports:
-      - "8002:8000"
+    # No host port here: the gateway reaches the TTS engine over the compose
+    # network (http://vllm-tts:8000). Bind it locally with deploy/compose.dev.yaml.
     volumes:
       - hf-cache:/cache/huggingface
       - vllm-cache:/cache
