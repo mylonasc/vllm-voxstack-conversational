@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, NoReturn
 
 ErrorCode = Literal[
     "invalid_voice",
@@ -80,6 +80,48 @@ def validate_extras(
             code="unsupported_capability",
             retryable=False,
         )
+
+
+def raise_http_error(what: str, *, status: int, body: str) -> NoReturn:
+    """Map an HTTP failure to the closed error taxonomy (contract §4.5).
+
+    Shared by every HTTP adapter so ``bad_audio``/``audio_too_long``/
+    ``engine_overloaded``/``engine_loading``/``upstream_timeout`` mean the
+    same thing regardless of engine. Always raises.
+    """
+    snippet = body[:300]
+    if status == 400:
+        raise BackendError(f"{what} failed: HTTP 400: {snippet!r}", code="bad_audio")
+    if status == 413:
+        raise BackendError(
+            f"{what} failed: HTTP 413: {snippet!r}", code="audio_too_long"
+        )
+    if status == 429:
+        raise BackendError(
+            f"{what} failed: HTTP 429: {snippet!r}",
+            code="engine_overloaded",
+            retryable=True,
+            upstream_status=status,
+        )
+    if status == 503:
+        raise BackendError(
+            f"{what} failed: HTTP 503: {snippet!r}",
+            code="engine_loading",
+            retryable=True,
+            upstream_status=status,
+        )
+    if status == 504:
+        raise BackendError(
+            f"{what} failed: HTTP 504: {snippet!r}",
+            code="upstream_timeout",
+            retryable=True,
+            upstream_status=status,
+        )
+    raise BackendError(
+        f"{what} failed: HTTP {status}: {snippet!r}",
+        code="internal",
+        upstream_status=status,
+    )
 
 
 @dataclass(frozen=True)

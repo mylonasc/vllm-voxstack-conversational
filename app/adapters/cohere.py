@@ -14,12 +14,18 @@ Parity note as a ``(repo, revision, quant, image)`` tuple: GGUF Q8_0
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
 from typing import Any
 
 import httpx
 
-from app.adapters.base import BackendError, CapabilityRecord, validate_extras
+from app.adapters.base import (
+    BackendError,
+    CapabilityRecord,
+    raise_http_error,
+    validate_extras,
+)
 from app.adapters.openai_audio import OpenAITranscriptionsSTT
 from app.adapters.stt import SAMPLE_RATE
 
@@ -65,7 +71,10 @@ class CohereTranscribeBackend(OpenAITranscriptionsSTT):
 
         validate_extras(self.capabilities().extras, extras, what="cohere transcription")
         if sample_rate != SAMPLE_RATE:
-            audio = resample_mono(audio, sample_rate, SAMPLE_RATE)
+            # CPU-bound resampling stays off the event loop (contract §5).
+            audio = await asyncio.to_thread(
+                resample_mono, audio, sample_rate, SAMPLE_RATE
+            )
         data: dict[str, str] = {"model": self._model, "response_format": "verbose_json"}
         if language:
             data["language"] = language
@@ -87,7 +96,12 @@ class CohereTranscribeBackend(OpenAITranscriptionsSTT):
                 )
             except httpx.HTTPError as exc:
                 raise BackendError(f"transcription request failed: {exc}") from exc
-            _raise_typed("cohere transcription", response)
+            if response.status_code != 200:
+                raise_http_error(
+                    "cohere transcription",
+                    status=response.status_code,
+                    body=response.text,
+                )
             try:
                 payload = response.json()
             except ValueError as exc:
@@ -118,41 +132,3 @@ class CohereTranscribeBackend(OpenAITranscriptionsSTT):
             words=words,
             audio_seconds=len(audio) / 2 / SAMPLE_RATE,
         )
-
-
-def _raise_typed(what: str, response: httpx.Response) -> None:
-    """Map HTTP failures to the closed error taxonomy (contract §4.5)."""
-    if response.status_code == 200:
-        return
-    body = response.text[:300]
-    status = response.status_code
-    if status == 400:
-        raise BackendError(f"{what} failed: HTTP 400: {body!r}", code="bad_audio")
-    if status == 413:
-        raise BackendError(f"{what} failed: HTTP 413: {body!r}", code="audio_too_long")
-    if status == 429:
-        raise BackendError(
-            f"{what} failed: HTTP 429: {body!r}",
-            code="engine_overloaded",
-            retryable=True,
-            upstream_status=status,
-        )
-    if status == 503:
-        raise BackendError(
-            f"{what} failed: HTTP 503: {body!r}",
-            code="engine_loading",
-            retryable=True,
-            upstream_status=status,
-        )
-    if status == 504:
-        raise BackendError(
-            f"{what} failed: HTTP 504: {body!r}",
-            code="upstream_timeout",
-            retryable=True,
-            upstream_status=status,
-        )
-    raise BackendError(
-        f"{what} failed: HTTP {status}: {body!r}",
-        code="internal",
-        upstream_status=status,
-    )

@@ -13,6 +13,7 @@ Two shapes, both served today by vLLM behind this stack:
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 from collections.abc import AsyncIterator
@@ -26,6 +27,7 @@ from app.adapters.base import (
     SynthesisChunk,
     TranscriptionResult,
     Word,
+    raise_http_error,
     validate_extras,
 )
 from app.adapters.stt import SAMPLE_RATE
@@ -34,9 +36,7 @@ from app.adapters.stt import SAMPLE_RATE
 def _raise_for_status(response: httpx.Response, *, what: str) -> None:
     if response.status_code == 200:
         return
-    raise BackendError(
-        f"{what} failed: HTTP {response.status_code}: {response.text[:300]!r}"
-    )
+    raise_http_error(what, status=response.status_code, body=response.text)
 
 
 class OpenAITranscriptionsSTT:
@@ -98,7 +98,10 @@ class OpenAITranscriptionsSTT:
         from app.adapters.audio import resample_mono
 
         if sample_rate != SAMPLE_RATE:
-            audio = resample_mono(audio, sample_rate, SAMPLE_RATE)
+            # CPU-bound resampling stays off the event loop (contract §5).
+            audio = await asyncio.to_thread(
+                resample_mono, audio, sample_rate, SAMPLE_RATE
+            )
         data: dict[str, str] = {"model": self._model, "response_format": "verbose_json"}
         if language:
             data["language"] = language
