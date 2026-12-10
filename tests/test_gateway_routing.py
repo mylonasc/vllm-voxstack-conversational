@@ -52,4 +52,6 @@ def test_unsupported_language_rejected_before_engine(make_client) -> None:
 def test_models_require_service_key(make_client) -> None:
     client = make_client(service_api_key="secret", served_model=QWEN)
     assert client.get("/v1/models").status_code == 401
-    assert client.get("/ready").status_code == 200  # readiness is public
+    # Readiness stays public; upstream is a fake WS server here, so the
+    # probe fails — but warm-gating fields must still be reported.
+    assert client.get("/ready").json()["warmed"] is True
