@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://voxstack.local/schemas/error-body.schema.json",
+  "title": "ErrorBody v0.2",
+  "type": "object",
+  "required": ["message", "code", "retryable"],
+  "properties": {
+    "message": {"type": "string", "minLength": 1},
+    "code": {"enum": ["invalid_voice", "unsupported_language", "unsupported_capability", "audio_too_long", "bad_audio", "engine_loading", "engine_overloaded", "upstream_timeout", "internal"]},
+    "retryable": {"type": "boolean"}
+  },
+  "additionalProperties": false
+}
