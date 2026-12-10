@@ -20,6 +20,9 @@ dev = ["pytest>=8.0", "ruff>=0.6"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+markers = [
+  "conformance: engine-interface conformance probes (fake lane by default, remote via CONFORMANCE_TARGET)",
+]
 # Make the repo root importable (app, admin, ...) under bare `pytest`,
 # matching `python -m pytest`. Fixes CI, which does not install the package.
 pythonpath = ["."]
