@@ -63,6 +63,8 @@ Everything is environment variables in `.env` (copied from
 | `OPENAI_API_KEY` | unset | **Required** — without it `/ws` closes with code 1011 |
 | `OPENAI_MODEL` | `gpt-4o` | LLM for replies |
 | `AGENT_TTS_VOICE` | `ryan` | Qwen3-TTS CustomVoice name for replies |
+| `AGENT_TTS_VOICES` | `ryan` | Comma-separated voice catalog for the UI dropdown |
+| `AGENT_VOICE_CLONING` | unset | Set to `true` for cloning-capable engines (enables sample recording) |
 | `AGENT_STT_MODEL` / `AGENT_TTS_MODEL` | unset (follow the engines) | Pin STT/TTS models instead of following admin switches |
 
 The full variable list lives in `deploy/.env.example` and the repo README's

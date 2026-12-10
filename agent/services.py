@@ -166,9 +166,10 @@ class VoxStackSTTService(SegmentedSTTService):
 class VoxStackTTSService(TTSService):
     """Synthesize speech through the gateway TTS endpoint."""
 
-    def __init__(self, settings: AgentSettings, **kwargs) -> None:
+    def __init__(self, settings: AgentSettings, voice: str | None = None, **kwargs) -> None:
         super().__init__(sample_rate=settings.sample_rate, **kwargs)
         self._agent_settings = settings
+        self._voice = voice or settings.tts_voice
         self._client = httpx.AsyncClient(
             timeout=httpx.Timeout(settings.tts_timeout)
         )
@@ -181,7 +182,7 @@ class VoxStackTTSService(TTSService):
         """Synthesize ``text``; yields one audio frame (base resamples it)."""
 
         settings = self._agent_settings
-        body: dict[str, object] = {"input": text, "voice": settings.tts_voice}
+        body: dict[str, object] = {"input": text, "voice": self._voice}
         if settings.tts_model:
             body["model"] = settings.tts_model
         if settings.tts_language:
@@ -189,7 +190,7 @@ class VoxStackTTSService(TTSService):
         logger.debug(
             "TTS request: model=%s voice=%s chars=%d",
             body.get("model") or "<engine default>",
-            settings.tts_voice,
+            self._voice,
             len(text),
         )
         started = time.perf_counter()
@@ -205,7 +206,7 @@ class VoxStackTTSService(TTSService):
             logger.warning(
                 "TTS request failed (model=%s voice=%s chars=%d): %s",
                 body.get("model") or "<engine default>",
-                settings.tts_voice,
+                self._voice,
                 len(text),
                 _describe_error(exc),
             )
