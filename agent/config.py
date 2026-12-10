@@ -61,6 +61,24 @@ class AgentSettings(BaseSettings):
     # selectable as clone:<id>. Qwen3-TTS CustomVoice does not clone.
     voice_cloning: bool = False
 
+    @field_validator("voice_cloning", mode="before")
+    @classmethod
+    def _parse_bool(cls, value: object) -> object:
+        # Env vars arrive as strings; an explicitly emptied AGENT_VOICE_CLONING
+        # (compose passes VOICE_CLONING="") must mean false, not a crash.
+        # Anything pydantic cannot parse itself still raises below.
+        if value is None:
+            return False
+        if isinstance(value, str):
+            text = value.strip().lower()
+            if not text:
+                return False
+            if text in {"1", "true", "yes", "on"}:
+                return True
+            if text in {"0", "false", "no", "off"}:
+                return False
+        return value
+
     # ------------------------------------------------------------------
     # OpenAI LLM (the only cloud call in the pipeline)
     # ------------------------------------------------------------------

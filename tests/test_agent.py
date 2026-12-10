@@ -382,3 +382,17 @@ def test_tts_service_uses_session_voice() -> None:
     frames, calls = asyncio.run(run())
     assert len(frames) == 1
     assert calls[0][1]["json"]["voice"] == "Vivian"
+
+
+def test_voice_cloning_env_parsing() -> None:
+    import os
+    from unittest import mock
+
+    from agent.config import AgentSettings
+
+    with mock.patch.dict(os.environ, {"VOICE_CLONING": ""}, clear=False):
+        assert AgentSettings(_env_file=None, openai_api_key="k").voice_cloning is False
+    with mock.patch.dict(os.environ, {"VOICE_CLONING": "true"}, clear=False):
+        assert AgentSettings(_env_file=None, openai_api_key="k").voice_cloning is True
+    with mock.patch.dict(os.environ, {"VOICE_CLONING": "0"}, clear=False):
+        assert AgentSettings(_env_file=None, openai_api_key="k").voice_cloning is False
