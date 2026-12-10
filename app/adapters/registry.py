@@ -16,6 +16,7 @@ from app.adapters.nemotron import NemotronStreamingSTT
 from app.adapters.openai_audio import OpenAISpeechTTS, OpenAITranscriptionsSTT
 from app.adapters.pocket import PocketTTSAdapter
 from app.adapters.qwen_asr import Qwen3ASRSTT
+from app.adapters.qwen_tts import Qwen3TTSBackend
 from app.adapters.stt import STTBackend
 from app.adapters.tts import TTSBackend
 from app.adapters.voxtral import VoxtralRealtimeSTT
@@ -33,6 +34,7 @@ STT_BACKENDS: dict[str, type[STTBackend]] = {
 
 TTS_BACKENDS: dict[str, type[TTSBackend]] = {
     "openai-speech": OpenAISpeechTTS,
+    "qwen3-tts": Qwen3TTSBackend,
     "libra-tts": LibraTTSAdapter,
     "pocket-tts": PocketTTSAdapter,
 }
