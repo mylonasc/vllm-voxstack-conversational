@@ -23,6 +23,7 @@ from collections.abc import AsyncIterator
 import httpx
 
 from app.adapters.base import BackendError, SynthesisChunk, validate_extras
+from app.adapters.lane import SingleLaneExecutor
 
 POCKET_VOICES = ("alba", "anna", "estelle", "giovanni", "lola", "juergen", "rafael")
 
@@ -42,12 +43,14 @@ class PocketTTSAdapter:
         *,
         api_key: str | None = None,
         timeout: float = 600.0,
+        max_queue: int = 4,
         client: httpx.AsyncClient | None = None,
     ) -> None:
         self._url = base_url.rstrip("/") + "/v1/audio/speech"
         self._model = model
         self._api_key = api_key
         self._timeout = timeout
+        self._lane = SingleLaneExecutor(queue_depth=max_queue)
         self._client = client
 
     def _headers(self) -> dict[str, str]:
@@ -64,7 +67,7 @@ class PocketTTSAdapter:
             partials="native",
             turn_ownership="external",
             concurrency="single-lane",
-            queue_depth=4,
+            queue_depth=self._lane.depth,
             transports=("http",),
             voice_cloning=True,
             voice_ref_kinds=("name", "audio", "clone"),
@@ -93,7 +96,13 @@ class PocketTTSAdapter:
         }
         if language:
             payload["language"] = language
+        # Single-lane: the model is not thread-safe, so concurrent turns
+        # serialize here; excess turns fail fast with engine_overloaded.
+        async with self._lane.slot():
+            async for chunk in self._generate(payload):
+                yield chunk
 
+    async def _generate(self, payload: dict) -> AsyncIterator[SynthesisChunk]:
         client = self._client or httpx.AsyncClient()
         close = self._client is None
         try:

@@ -27,6 +27,7 @@ from app.adapters.base import (
     SynthesisChunk,
     validate_extras,
 )
+from app.adapters.lane import SingleLaneExecutor
 
 LIBRA_VOICES = ("nina", "sofia", "aliya", "maya", "omar", "jon", "bob", "sam")
 
@@ -46,12 +47,14 @@ class LibraTTSAdapter:
         *,
         api_key: str | None = None,
         timeout: float = 300.0,
+        max_queue: int = 4,
         client: httpx.AsyncClient | None = None,
     ) -> None:
         self._url = base_url.rstrip("/") + "/v1/audio/speech"
         self._model = model
         self._api_key = api_key
         self._timeout = timeout
+        self._lane = SingleLaneExecutor(queue_depth=max_queue)
         self._client = client
 
     def _headers(self) -> dict[str, str]:
@@ -66,7 +69,7 @@ class LibraTTSAdapter:
             partials="none",
             turn_ownership="external",
             concurrency="single-lane",
-            queue_depth=4,
+            queue_depth=self._lane.depth,
             transports=("http",),
             voices=self.voices,
             voice_ref_kinds=("name",),
@@ -97,7 +100,13 @@ class LibraTTSAdapter:
             payload["language"] = language
         if extras and isinstance(extras.get("style"), str):
             payload["style"] = extras["style"]
+        # Single-lane: CUDA graphs are not thread-safe under concurrent
+        # synthesize() calls; excess turns fail fast with engine_overloaded.
+        async with self._lane.slot():
+            async for chunk in self._generate(payload):
+                yield chunk
 
+    async def _generate(self, payload: dict) -> AsyncIterator[SynthesisChunk]:
         client = self._client or httpx.AsyncClient()
         close = self._client is None
         try:
