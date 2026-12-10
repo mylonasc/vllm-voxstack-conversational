@@ -34,7 +34,18 @@ REPORT: dict = {"probes": {}}
 
 TARGET = os.environ.get("CONFORMANCE_TARGET", "fake")
 MODEL = os.environ.get("CONFORMANCE_MODEL", "conformance-probe")
+# Registry backend names used in the remote lane (EIFN-09); defaults speak
+# the OpenAI contracts. PocketTTSAdapter handles raw-PCM SSE where the
+# generic OpenAI client expects WAV-wrapped frames.
+STT_ADAPTER = os.environ.get("CONFORMANCE_STT_ADAPTER", "openai-transcriptions")
+TTS_ADAPTER = os.environ.get("CONFORMANCE_TTS_ADAPTER", "openai-speech")
 ENFORCE_BUDGET = os.environ.get("CONFORMANCE_ENFORCE_BUDGET", "1") == "1"
+# Task scope for single-role images (EIFN-09): stt|tts|both.
+TASKS = os.environ.get("CONFORMANCE_TASKS", "both")
+
+
+def _needs(task: str) -> bool:
+    return TASKS == "both" or task == TASKS
 P50_MS = float(os.environ.get("CONFORMANCE_P50_MS", "20"))
 P99_MS = float(os.environ.get("CONFORMANCE_P99_MS", "75"))
 
@@ -76,18 +87,18 @@ def _tts_record() -> CapabilityRecord:
 def stt():
     if TARGET == "fake":
         return FakeSTTBackend(_stt_record())
-    from app.adapters.openai_audio import OpenAITranscriptionsSTT
+    from app.adapters.registry import get_stt_backend
 
-    return OpenAITranscriptionsSTT(TARGET, MODEL)
+    return get_stt_backend(STT_ADAPTER, base_url=TARGET, model=MODEL)
 
 
 @pytest.fixture()
 def tts():
     if TARGET == "fake":
         return FakeTTSBackend(_tts_record())
-    from app.adapters.openai_audio import OpenAISpeechTTS
+    from app.adapters.registry import get_tts_backend
 
-    return OpenAISpeechTTS(TARGET, MODEL)
+    return get_tts_backend(TTS_ADAPTER, base_url=TARGET, model=MODEL)
 
 
 def _pcm(seconds: float = 0.25, rate: int = 16000) -> bytes:
@@ -103,6 +114,8 @@ def _note(probe: str, **fields) -> None:
 
 async def test_clause_transcribe_roundtrip(stt) -> None:
     """Clause 4.1: batch transcription returns the final text."""
+    if not _needs("stt"):
+        pytest.skip("STT not in task scope")
     result = await stt.transcribe(_pcm())
     assert result.text, "clause 4.1 violated: empty transcript"
     _note("transcribe_roundtrip", chars=len(result.text))
@@ -110,6 +123,8 @@ async def test_clause_transcribe_roundtrip(stt) -> None:
 
 async def test_clause_synthesize_ordered_final(tts) -> None:
     """Clause 4.2: audio deltas are ordered and end with final."""
+    if not _needs("tts"):
+        pytest.skip("TTS not in task scope")
     record = tts.capabilities()
     voice = record.voices[0]
     seqs = []
@@ -125,6 +140,8 @@ async def test_clause_synthesize_ordered_final(tts) -> None:
 
 async def test_clause_declared_equals_observed(stt, tts) -> None:
     """Clause 4.4: declared capabilities match observed behavior."""
+    if TASKS != "both":
+        pytest.skip("needs both roles")
     srec, trec = stt.capabilities(), tts.capabilities()
     assert srec.version == "0.2", f"clause 4.4 violated: {srec.version=}"
     assert trec.version == "0.2", f"clause 4.4 violated: {trec.version=}"
@@ -146,6 +163,8 @@ async def test_clause_declared_equals_observed(stt, tts) -> None:
 
 async def test_clause_streaming_honesty(tts) -> None:
     """Clause 5 (fake streaming): native streaming shows TTFA well below E2E."""
+    if not _needs("tts"):
+        pytest.skip("TTS not in task scope")
     record = tts.capabilities()
     voice = record.voices[0]
     t0 = perf_counter()
@@ -168,6 +187,8 @@ async def test_clause_streaming_honesty(tts) -> None:
 
 async def test_clause_negative_invalid_voice(tts) -> None:
     """Clause 4.5: unknown voice is rejected before the engine runs."""
+    if not _needs("tts"):
+        pytest.skip("TTS not in task scope")
     with pytest.raises(BackendError) as exc:
         [c async for c in tts.synthesize("hi", voice="no-such-voice")]
     if TARGET == "fake":
@@ -179,6 +200,8 @@ async def test_clause_negative_invalid_voice(tts) -> None:
 
 async def test_clause_negative_unsupported_language(stt) -> None:
     """Clause 4.5: unsupported language is rejected before dispatch."""
+    if not _needs("stt"):
+        pytest.skip("STT not in task scope")
     with pytest.raises(BackendError) as exc:
         await stt.transcribe(_pcm(), language="xx-unknown")
     if TARGET == "fake":
@@ -190,6 +213,8 @@ async def test_clause_negative_unsupported_language(stt) -> None:
 
 async def test_clause_negative_unsupported_capability(stt) -> None:
     """Clause 4.5/6: undeclared extras yield unsupported_capability."""
+    if not _needs("stt"):
+        pytest.skip("STT not in task scope (TTS-only target)")
     with pytest.raises(BackendError) as exc:
         await stt.transcribe(_pcm(), extras={"undeclared-knob": "1"})
     assert exc.value.code == "unsupported_capability", (
@@ -201,6 +226,8 @@ async def test_clause_negative_unsupported_capability(stt) -> None:
 
 async def test_clause_overhead_budget(stt) -> None:
     """Clause 5/9: adapter overhead inside budget (fake lane: trivially true)."""
+    if not _needs("stt"):
+        pytest.skip("STT not in task scope")
     lat = []
     for _ in range(50):
         t0 = perf_counter()
@@ -218,6 +245,8 @@ async def test_clause_overhead_budget(stt) -> None:
 def test_clause_write_report() -> None:
     """Clause 9: budget report artifact for CI."""
     REPORT["target"] = TARGET
+    REPORT["model"] = MODEL
+    REPORT["adapters"] = {"stt": STT_ADAPTER, "tts": TTS_ADAPTER}
     REPORT["budget_ms"] = {"p50": P50_MS, "p99": P99_MS}
     path = os.environ.get("CONFORMANCE_REPORT", "conformance-report.json")
     with open(path, "w") as handle:
