@@ -267,6 +267,14 @@ request-id access logs, graceful shutdown. Sync inference (including sync
 generators) runs off the event loop; token streaming keeps its TTFA by
 bridging piece-by-piece, never collect-then-send.
 
+**One front door (gateway `/engines/*`).** The gateway proxies
+`/{family}/{path}` to the configured engine (host URLs from
+`ENGINE_BASE_URLS`, defaulting to `engines/ports.py` host ports), streaming
+bodies through, with typed errors and the gateway API key. Direct engine
+host ports are a dev convenience (`deploy/compose.dev.yaml`); the proxy is
+the path that needs no per-engine host bindings at all. Engine request
+bodies are size-capped; engine auth stays a follow-up (trusted network).
+
 **Device policy (single shared GPU: RTX 4090 24 GB).** vLLM is GPU-only, so
 device choice lives at the image level, selected by environment, not by code:
 

@@ -39,6 +39,7 @@ jobs:
             dockerfile: engines/faster-whisper/Dockerfile
             image: voxstack-faster-whisper:nightly
             port: 8019
+            container_port: 8019
             health: /health
             model: base
             stt_adapter: faster-whisper
@@ -50,6 +51,7 @@ jobs:
             dockerfile: engines/pocket-tts/Dockerfile
             image: voxstack-pocket-tts:nightly
             port: 8016
+            container_port: 8016
             health: /health
             model: pocket-tts
             stt_adapter: openai-transcriptions
@@ -60,7 +62,8 @@ jobs:
           - engine: cohere-transcribe
             dockerfile: engines/cohere-transcribe/Dockerfile
             image: voxstack-cohere:nightly
-            port: 8005
+            port: 8021
+            container_port: 8000
             health: /health
             model: cohere
             stt_adapter: cohere-transcribe
@@ -72,6 +75,7 @@ jobs:
             dockerfile: deploy/Dockerfile.vllm
             image: voxstack-vllm:nightly
             port: 8002
+            container_port: 8000
             health: /health
             model: Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice
             stt_adapter: openai-transcriptions
@@ -112,7 +116,7 @@ jobs:
           GPU_FLAG=""
           if [ "${{ matrix.gpu }}" = "true" ]; then GPU_FLAG="--gpus all"; fi
           docker run -d --name cert-${{ matrix.engine }} --ipc host \
-            $GPU_FLAG -p ${{ matrix.port }}:8000 \
+            $GPU_FLAG -p ${{ matrix.port }}:${{ matrix.container_port }} \
             -e HF_TOKEN -e HUGGING_FACE_HUB_TOKEN \
             -e MODEL="${{ matrix.extra_env.MODEL }}" \
             -e MODEL_FAMILY="${{ matrix.extra_env.MODEL_FAMILY }}" \

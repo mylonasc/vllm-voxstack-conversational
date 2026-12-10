@@ -40,6 +40,9 @@ dashboard without touching the other engine.
 
 ![VoxStack architecture](docs/architecture.svg)
 
+Engine-by-engine map (models, canonical host ports, images, device policy):
+[docs/architecture-engines.svg](docs/architecture-engines.svg).
+
 ## Supported engines
 
 Every engine below is interchangeable behind one client interface
@@ -76,7 +79,9 @@ container and owns the `vllm serve` process.
 | `GET` | `/` | Service name and links |
 | `GET` | `/health` | Liveness, version, active sessions |
 | `GET` | `/ready` | Readiness; checks the vLLM `/health` endpoint |
-| `GET` | `/v1/models` | OpenAI-compatible model listing |
+| `GET` | `/v1/models` | OpenAI-compatible model listing, with capability records |
+| `GET` | `/engines` | Engine families and their base URLs |
+| `ANY` | `/engines/{family}/{path}` | Single front door: proxied to the custom engine |
 | `WS` | `/v1/realtime` | Transparent vLLM/OpenAI Realtime proxy |
 | `WS` | `/v1/stream` | Simplified streaming protocol (raw PCM in, JSON events out) |
 | `POST` | `/v1/audio/transcriptions` | Transcribe an uploaded audio/video file |

@@ -1,4 +1,14 @@
-# Engines catalog: `(repo, revision, quant, image)` per family
+## Devices and ports
+
+Canonical host/container ports live in [`engines/ports.py`](../engines/ports.py)
+(single source of truth; enforced by `tests/test_ports_registry.py`). Engine
+host bindings were removed from the base compose file — only the gateway
+(`:8100`), agent (`:8103`) and admin (`:8101`) bind host ports. Use
+`deploy/compose.dev.yaml` for local engine access, and the gateway
+`GET /engines/*` proxy for single-front-door access without any engine host
+ports at all.
+
+## Engines catalog: `(repo, revision, quant, image)` per family
 
 Source of truth for which weights run on which runtime. A pairing not listed
 here is unvalidated — the contract requires recording, never assuming,

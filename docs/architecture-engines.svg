@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="480" role="img" aria-label="VoxStack engine fleet detail">
+  <title>VoxStack engine fleet detail</title>
+  <defs>
+    <style>
+      text { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+      .box { fill: #161b26; stroke: #2a2f3d; stroke-width: 1.5; }
+      .title { fill: #e7e9ee; font-size: 15px; font-weight: 700; }
+      .sub { fill: #9aa3b5; font-size: 12px; }
+      .note { fill: #9aa3b5; font-size: 12px; }
+      .heading { fill: #e7e9ee; font-size: 15px; font-weight: 700; }
+    </style>
+  </defs>
+
+  <rect x="2" y="2" width="1156" height="476" rx="14" fill="#101218" stroke="#2a2f3d"/>
+
+  <text x="24" y="38" class="heading">Engine fleet — canonical host ports (single source: engines/ports.py)</text>
+
+  <!-- vLLM images -->
+  <rect x="24" y="60" width="360" height="190" rx="12" class="box"/>
+  <rect x="24" y="60" width="5" height="190" rx="2.5" fill="#6ea8fe"/>
+  <text x="42" y="88" class="title">vLLM images</text>
+  <text x="42" y="112" class="sub">STT :8000 — Voxtral realtime</text>
+  <text x="42" y="132" class="sub">TTS :8002 → :8000 — Qwen3-TTS</text>
+  <text x="42" y="152" class="sub">0.6B ASR also loads in Omni image</text>
+  <text x="42" y="172" class="sub">Cohere :8021 → :8000 — own image</text>
+  <text x="42" y="192" class="sub">one model per process</text>
+  <text x="42" y="212" class="sub">supervisor :8001 (internal)</text>
+
+  <!-- Harness STT -->
+  <rect x="400" y="60" width="360" height="190" rx="12" class="box"/>
+  <rect x="400" y="60" width="5" height="190" rx="2.5" fill="#6ea8fe"/>
+  <text x="418" y="88" class="title">Harness · STT</text>
+  <text x="418" y="112" class="sub">faster-whisper :8019 — CPU int8</text>
+  <text x="418" y="132" class="sub">granite :8007 — CPU | GPU</text>
+  <text x="418" y="152" class="sub">qwen3-asr :8012 — GPU (0.6B: Omni)</text>
+  <text x="418" y="172" class="sub">nemotron :8018 — single-lane</text>
+  <text x="418" y="192" class="sub">batch POST · verbose words</text>
+  <text x="418" y="212" class="sub">timeouts → typed errors</text>
+
+  <!-- Harness TTS -->
+  <rect x="776" y="60" width="360" height="190" rx="12" class="box"/>
+  <rect x="776" y="60" width="5" height="190" rx="2.5" fill="#6ea8fe"/>
+  <text x="794" y="88" class="title">Harness · TTS</text>
+  <text x="794" y="112" class="sub">pocket-tts :8016 — CPU streaming</text>
+  <text x="794" y="132" class="sub">libra :8005 — GPU cuda | CPU onnx</text>
+  <text x="794" y="152" class="sub">clone: via POST /v1/voices</text>
+  <text x="794" y="172" class="sub">SSE chunks + [DONE]</text>
+  <text x="794" y="192" class="sub">single-lane · 429 on overload</text>
+  <text x="794" y="212" class="sub">native rate, never transcoded</text>
+
+  <!-- Device policy -->
+  <rect x="24" y="270" width="1112" height="130" rx="12" class="box"/>
+  <rect x="24" y="270" width="5" height="130" rx="2.5" fill="#6ea8fe"/>
+  <text x="42" y="298" class="title">Shared GPU (24 GB) — device policy</text>
+  <text x="42" y="322" class="sub">resident: vLLM pair (0.60 + 0.18 util) — never move</text>
+  <text x="42" y="342" class="sub">swap-in: Cohere instead of the pair when VRAM is tight</text>
+  <text x="42" y="362" class="sub">on-demand GPU: nemotron · qwen3-asr · granite-cuda · libra-cuda (stop after use)</text>
+  <text x="42" y="382" class="sub">CPU-first: faster-whisper · pocket-tts · libra-onnx · granite-cpu (no GPU needed)</text>
+
+  <!-- Footnote -->
+  <text x="24" y="432" class="note">Host:container is 1:1 except cohere-transcribe (8021:8000) and vllm-tts (8002:8000). Nightly certifies images sequentially; remote conformance is the source of TTFA/RTF numbers.</text>
+  <text x="24" y="450" class="note">Gateway reaches engines over the compose network; /engines/* proxies the same paths for direct access. Adding an engine: adapter + registry row + catalog + Dockerfile + ports row.</text>
+</svg>

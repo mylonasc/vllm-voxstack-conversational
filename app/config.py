@@ -15,6 +15,30 @@ from urllib.parse import urlencode, urlsplit, urlunsplit
 from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# Canonical engine families and their default *host* ports. Mirrors
+# engines/ports.py (the gateway image does not ship the engines tree, so
+# this table is duplicated here and kept in sync by tests/test_ports_registry.py).
+# Custom-engine Dockerfiles listen on the same port inside the container.
+ENGINE_FAMILIES: tuple[str, ...] = (
+    "faster-whisper",
+    "pocket-tts",
+    "granite-turboctc",
+    "qwen3-asr",
+    "nemotron-streaming",
+    "libra-tts",
+    "cohere-transcribe",
+)
+
+ENGINE_PORT_DEFAULTS: dict[str, int] = {
+    "faster-whisper": 8019,
+    "pocket-tts": 8016,
+    "granite-turboctc": 8007,
+    "qwen3-asr": 8012,
+    "nemotron-streaming": 8018,
+    "libra-tts": 8005,
+    "cohere-transcribe": 8021,
+}
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -64,6 +88,15 @@ class Settings(BaseSettings):
     # Timeout for text-to-speech synthesis requests.
     tts_timeout: float = Field(default=300.0, gt=0)
 
+    # Per-engine base URLs for the /engines/* proxy (e.g.
+    # {"pocket-tts": "http://pocket:8000"}). Unlisted families fall back to
+    # http://127.0.0.1:<canonical host port> from ENGINE_PORT_DEFAULTS.
+    engine_base_urls: dict[str, str] = Field(default_factory=dict)
+
+    # Read timeout for proxied engine requests (interactive ceiling; bulk
+    # transfers should go direct to the engine instead).
+    engine_proxy_timeout: float = Field(default=300.0, gt=0)
+
     upstream_connect_timeout: float = Field(default=30.0, gt=0)
     upstream_ping_interval: float = Field(default=20.0, ge=0)
     upstream_ping_timeout: float = Field(default=20.0, ge=0)
@@ -91,6 +124,12 @@ class Settings(BaseSettings):
     # Must be shared with cloning-capable engines (e.g. a Compose volume)
     # so the minted ``clone:<id>`` reference resolves server-side.
     voices_dir: str = "data/voices"
+
+    def engine_base_url(self, family: str) -> str:
+        """Base URL for an engine family: explicit mapping wins, else localhost."""
+        if family in self.engine_base_urls and self.engine_base_urls[family]:
+            return self.engine_base_urls[family].rstrip("/")
+        return f"http://127.0.0.1:{ENGINE_PORT_DEFAULTS[family]}"
 
     @field_validator("vllm_base_url")
     @classmethod
