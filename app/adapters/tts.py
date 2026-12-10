@@ -36,6 +36,10 @@ class TTSIncrementalSession(Protocol):
         """End-of-input: generate trailing audio for buffered text."""
         ...  # pragma: no cover - interface
 
+    async def reuse(self) -> None:
+        """Start a new utterance on the kept-alive synthesis context."""
+        ...  # pragma: no cover - interface
+
     def audio_deltas(self) -> AsyncIterator[SynthesisChunk]:
         """Yield ordered audio deltas for this turn."""
         ...  # pragma: no cover - interface

@@ -74,3 +74,29 @@ async def test_http_error_raises_backend_error() -> None:
         backend = LibraTTSAdapter("http://libra:8000", client=client)
         with pytest.raises(BackendError):
             [c async for c in backend.synthesize("hi", voice="nina")]
+
+
+async def test_style_extras_reaches_server_and_undeclared_rejected() -> None:
+    import base64 as _b64
+
+    pcm = pcm16_tone(0.1)
+    frame = _b64.b64encode(pcm).decode()
+    body = f"data: {json.dumps({'audio': frame, 'sample_rate': 24000})}\n\ndata: [DONE]\n\n".encode()
+    seen: list = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        return httpx.Response(
+            200, content=body, headers={"content-type": "text/event-stream"}
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        backend = LibraTTSAdapter("http://libra:8000", client=client)
+        [c async for c in backend.synthesize("hi", voice="nina", extras={"style": "narration"})]
+    assert seen and seen[0].get("style") == "narration"
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        backend = LibraTTSAdapter("http://libra:8000", client=client)
+        with pytest.raises(BackendError) as exc:
+            [c async for c in backend.synthesize("hi", voice="nina", extras={"pitch": "high"})]
+    assert exc.value.code == "unsupported_capability"

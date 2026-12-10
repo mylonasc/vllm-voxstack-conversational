@@ -205,3 +205,81 @@ class FakeTTSBackend:
 
     async def cancel(self, kind: CancelKind = "cancel-generation") -> None:
         self.cancelled.append(kind)
+
+    def open_incremental(
+        self,
+        *,
+        voice: str,
+        language: str | None = None,
+        extras: dict | None = None,
+    ):
+        """Open an incremental session if the record declares it."""
+        validate_extras(self._record.extras, extras, what="fake incremental")
+        if self._record.input_streaming != "incremental":
+            raise BackendError(
+                "fake backend declares no incremental input",
+                code="unsupported_capability",
+            )
+        if voice not in self._record.voices:
+            raise BackendError(f"unknown voice: {voice}", code="invalid_voice")
+        return FakeIncrementalSession(self._record, voice, self._sample_rate)
+
+
+class FakeIncrementalSession:
+    """Fake bidirectional session: text in, ordered audio deltas out."""
+
+    def __init__(self, record: CapabilityRecord, voice: str, sample_rate: int) -> None:
+        self._record = record
+        self._voice = voice
+        self._sample_rate = sample_rate
+        self._buffer = ""
+        self._queued: list[SynthesisChunk] = []
+        self._seq = 0
+        self.cancelled: list[CancelKind] = []
+        self.generations = 0
+
+    async def __aenter__(self) -> FakeIncrementalSession:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+    async def append_text(self, text: str) -> None:
+        self._buffer += text
+
+    async def flush(self) -> None:
+        # One chunk per word, then a final marker — ordered by seq.
+        words = self._buffer.split()
+        for word in words:
+            self._queued.append(
+                SynthesisChunk(
+                    data=word.encode()[:2].ljust(2, b"\x00"),
+                    sample_rate=self._sample_rate,
+                    seq=self._seq,
+                )
+            )
+            self._seq += 1
+        self._queued.append(
+            SynthesisChunk(
+                data=b"", sample_rate=self._sample_rate, seq=self._seq, final=True
+            )
+        )
+        self._seq += 1
+        self._buffer = ""
+
+    async def reuse(self) -> None:
+        self.generations += 1
+        self._buffer = ""
+        self._queued.clear()
+
+    def audio_deltas(self):
+        async def _gen():
+            while self._queued:
+                yield self._queued.pop(0)
+
+        return _gen()
+
+    async def cancel(self, kind: CancelKind = "cancel-generation") -> None:
+        self.cancelled.append(kind)
+        self._buffer = ""
+        self._queued.clear()
