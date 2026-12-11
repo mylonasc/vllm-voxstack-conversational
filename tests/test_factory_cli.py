@@ -1,0 +1,180 @@
+"""S08: factory CLI + public API + active()."""
+
+from __future__ import annotations
+
+import factory
+from factory import active as factory_active
+from factory.cli import main
+
+VOXTRAL_ID = "mistralai/Voxtral-Mini-4B-Realtime-2602"
+QWEN06_ID = "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
+NEMOTRON_ID = "nvidia/nemotron-speech-streaming-en-0.6b"
+LIBRA_ID = "Ekam/Libra-TTS"
+
+
+def test_public_api_surface() -> None:
+    expected = [
+        "list_models",
+        "get_model",
+        "merge_capabilities",
+        "validate_voice",
+        "validate_language",
+        "effective_capabilities",
+        "get_driver",
+        "describe_family",
+        "list_services",
+        "docker_run_args",
+        "DockerServiceManager",
+        "FakeServiceManager",
+        "GpuArbiter",
+        "DesiredState",
+        "save_state",
+        "load_state",
+        "Selection",
+        "Action",
+        "validate",
+        "plan",
+        "apply_selection",
+        "FakeBackend",
+        "active",
+        "ModelSpec",
+        "ServingSpec",
+        "Role",
+        "Runtime",
+        "GpuClass",
+    ]
+    for name in expected:
+        assert hasattr(factory, name), name
+        assert name in factory.__all__, name
+
+
+def test_list_returns_zero_and_contains_voxtral(capsys) -> None:
+    assert main(["list", "--role", "stt"]) == 0
+    out = capsys.readouterr().out
+    assert VOXTRAL_ID in out
+    assert " | stt | " in out
+
+
+def test_list_compatible_only(capsys) -> None:
+    assert main(["list", "--compatible-only"]) == 0
+    out = capsys.readouterr().out
+    assert VOXTRAL_ID in out
+
+
+def test_get_unknown_returns_two(capsys) -> None:
+    assert main(["get", "no/such-model"]) == 2
+    err = capsys.readouterr().err
+    assert "no/such-model" in err
+
+
+def test_get_known(capsys) -> None:
+    assert main(["get", VOXTRAL_ID]) == 0
+    out = capsys.readouterr().out
+    assert VOXTRAL_ID in out
+    assert "voxtral" in out
+
+
+def test_plan_default_valid(capsys) -> None:
+    rc = main(["plan", "--stt", VOXTRAL_ID, "--tts", QWEN06_ID])
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert "supervisor_load" in captured.out
+
+
+def test_plan_bare_defaults_valid(capsys) -> None:
+    rc = main(["plan"])
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert "supervisor_load" in captured.out
+
+
+def test_plan_conflicting_exclusive_cuda(capsys) -> None:
+    rc = main(
+        ["plan", "--stt", NEMOTRON_ID, "--stt-device", "cuda", "--tts", QWEN06_ID]
+    )
+    captured = capsys.readouterr()
+    assert rc == 2
+    assert "engine_overloaded" in captured.out + captured.err
+
+
+def test_services_list(capsys) -> None:
+    assert main(["services", "list"]) == 0
+    out = capsys.readouterr().out
+    assert "voxtral" in out
+    assert "faster-whisper" in out
+
+
+def test_services_status(capsys) -> None:
+    assert main(["services", "status", "voxtral"]) == 0
+    out = capsys.readouterr().out
+    assert "voxtral" in out
+    assert "health_url" in out
+
+
+def test_services_status_unknown(capsys) -> None:
+    assert main(["services", "status", "no-such-family"]) == 2
+
+
+def test_services_logs(capsys) -> None:
+    assert main(["services", "logs", "faster-whisper"]) == 0
+
+
+def test_active_cli(capsys) -> None:
+    assert main(["active"]) == 0
+    out = capsys.readouterr().out
+    assert VOXTRAL_ID in out
+    assert QWEN06_ID in out
+
+
+def test_active_never_raises_on_missing_files() -> None:
+    sel = factory_active(desired_path="/nonexistent/state.json")
+    assert sel == {"stt_id": VOXTRAL_ID, "tts_id": QWEN06_ID, "llm_model": "gpt-4o"}
+
+
+def test_active_never_raises_on_garbage() -> None:
+    sel = factory_active(
+        desired_path=12345,
+        supervisor_status="garbage",
+        harness_models=12345,
+        agent_settings=["not", "a", "dict"],
+    )
+    assert sel["stt_id"] == VOXTRAL_ID
+    assert sel["tts_id"] == QWEN06_ID
+    assert sel["llm_model"] == "gpt-4o"
+
+
+def test_active_merges_fakes(tmp_path) -> None:
+    from factory.services.state import DesiredState, save_state
+
+    desired = tmp_path / "state.json"
+    save_state(
+        desired,
+        DesiredState(stt_id=NEMOTRON_ID, tts_id=LIBRA_ID, llm_model="test-llm"),
+    )
+    sel = factory_active(
+        desired_path=desired,
+        supervisor_status={
+            "vllm:8001": {"model": VOXTRAL_ID},
+            "vllm-tts:8001": {"model": QWEN06_ID},
+        },
+        harness_models=[{"id": "kyutai/pocket-tts"}],
+        agent_settings={},
+    )
+    # Live supervisor status wins over the desired file for resident slots.
+    assert sel["stt_id"] == VOXTRAL_ID
+    assert sel["tts_id"] == QWEN06_ID
+    assert sel["llm_model"] == "test-llm"
+
+
+def test_active_agent_settings_win() -> None:
+    sel = factory_active(agent_settings={"tts_id": LIBRA_ID, "llm_model": "other-llm"})
+    assert sel["tts_id"] == LIBRA_ID
+    assert sel["stt_id"] == VOXTRAL_ID
+    assert sel["llm_model"] == "other-llm"
+
+
+def test_main_never_raises(capsys) -> None:
+    assert main(["bogus-command"]) == 2
+    assert main(["list", "--role", "bogus"]) == 2
+    assert main(["plan", "--stt-device", "bogus"]) == 2
+    capsys.readouterr()
