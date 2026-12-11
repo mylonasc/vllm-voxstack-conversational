@@ -1,6 +1,6 @@
 # EPIC: Service Orchestrator + Factory Module
 
-**Status:** complete (S01–S08 merged into `service-orch-dev`; 95 factory tests + 308 total green, 3 skipped) · **Branch:** `service-orch-dev` · **Scope:** local deployment first
+**Status:** complete (S01–S09 merged into `service-orch-dev`; 111 factory tests + 324 total green, 3 skipped) · **Branch:** `service-orch-dev` · **Scope:** local deployment first
 **Replaces / extends:** `supervisor/` as single-engine actuator, `admin/catalog.py` as model list,
 `engines/ports.py` + `app/config.py:ENGINE_PORT_DEFAULTS` as port truth, gateway `/engines/*` proxy as front door.
 **Defers:** remote fleet, manifest-generated compose, full `admin/` replacement, flexible LLM providers.
@@ -89,7 +89,7 @@ factory/
 | S06 | `services/gpu.py` arbiter | S04 | `resident/exclusive-gpu/cpu` classes from `engines/README.md`; lock + `engine_overloaded` typed error with hint | unit: resident+exclusive conflict matrix; sequential acquire | ✅ done (`5836859`, 14 tests) |
 | S07 | `controller.py` plan/apply | S03,S05,S06 | `Selection{stt,tts,llm stub}`; `validate()` (role + `match_capabilities` + VRAM + device); ordered `Action` list; `SupervisorBackend` + `HarnessBackend` | unit: plan ordering (stop→load→start); dry-run golden | ✅ done (`99866f6`, 12 tests; 77 total) |
 | S08 | `cli.py` + `__init__.py` public API | S07 | `python -m factory list/select/plan/apply/services ...`; `factory.active()` merged status | e2e dry-run: full combination without docker; docs update | ✅ done (`be530aa`, 18 tests; 95 factory total, 308 repo total) |
-| S09 (follow-up) | compose override gen + admin backend swap | S08 | `factory up --stt X --tts Y` writes `compose.factory.yaml`; `admin/api/models/*` proxies to factory | nightly-gated; not in Phase 1 |
+| S09 (follow-up) | compose override gen + admin backend swap | S08 | `factory up --stt X --tts Y` writes `compose.factory.yaml`; `admin/api/models/*` proxies to factory | nightly-gated; not in Phase 1 | ✅ done (`5bd88c5`; `factory/compose.py` + `admin_bridge.py` + `POST /api/models/plan` dry-run + `Dockerfile.admin COPY factory`; 16 tests; 111 factory / 324 repo total) |
 
 Order: S01 → S02 → S03 ∥ S04 → S05 → S06 → S07 → S08. S03/S04 parallelizable. S05 docker tests excluded from default CI (`-m "not docker"`), run nightly.
 
