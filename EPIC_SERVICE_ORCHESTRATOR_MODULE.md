@@ -1,6 +1,6 @@
 # EPIC: Service Orchestrator + Factory Module
 
-**Status:** in-progress (S01–S04 merged into `service-orch-dev`; 30 factory tests green) · **Branch:** `service-orch-dev` · **Scope:** local deployment first
+**Status:** complete (S01–S08 merged into `service-orch-dev`; 95 factory tests + 308 total green, 3 skipped) · **Branch:** `service-orch-dev` · **Scope:** local deployment first
 **Replaces / extends:** `supervisor/` as single-engine actuator, `admin/catalog.py` as model list,
 `engines/ports.py` + `app/config.py:ENGINE_PORT_DEFAULTS` as port truth, gateway `/engines/*` proxy as front door.
 **Defers:** remote fleet, manifest-generated compose, full `admin/` replacement, flexible LLM providers.
@@ -87,8 +87,8 @@ factory/
 | S04 | `services/descriptor.py` + `manager.py` + `state.py` | S01 | `ServiceSpec` per `ENGINE_FAMILIES`; `ServiceManager` protocol; `active.json` read/write | unit: descriptor ports/env per Dockerfile, no docker needed | ✅ done (`6849aae`, 5 tests; 30 total with S01–S03) |
 | S05 | `services/docker.py` start/stop/wait_ready | S04 | `subprocess docker run/rm/logs`, `/health→/ready` poll, `status()`; `cli services start/stop/logs/status` for CPU-first families only | integration (marked, docker-gated): faster-whisper + pocket-tts lifecycle | ✅ done (`56a9865`, 16 tests +1 skipped docker-gated) |
 | S06 | `services/gpu.py` arbiter | S04 | `resident/exclusive-gpu/cpu` classes from `engines/README.md`; lock + `engine_overloaded` typed error with hint | unit: resident+exclusive conflict matrix; sequential acquire | ✅ done (`5836859`, 14 tests) |
-| S07 | `controller.py` plan/apply | S03,S05,S06 | `Selection{stt,tts,llm stub}`; `validate()` (role + `match_capabilities` + VRAM + device); ordered `Action` list; `SupervisorBackend` + `HarnessBackend` | unit: plan ordering (stop→load→start); dry-run golden |
-| S08 | `cli.py` + `__init__.py` public API | S07 | `python -m factory list/select/plan/apply/services ...`; `factory.active()` merged status | e2e dry-run: full combination without docker; docs update |
+| S07 | `controller.py` plan/apply | S03,S05,S06 | `Selection{stt,tts,llm stub}`; `validate()` (role + `match_capabilities` + VRAM + device); ordered `Action` list; `SupervisorBackend` + `HarnessBackend` | unit: plan ordering (stop→load→start); dry-run golden | ✅ done (`99866f6`, 12 tests; 77 total) |
+| S08 | `cli.py` + `__init__.py` public API | S07 | `python -m factory list/select/plan/apply/services ...`; `factory.active()` merged status | e2e dry-run: full combination without docker; docs update | ✅ done (`be530aa`, 18 tests; 95 factory total, 308 repo total) |
 | S09 (follow-up) | compose override gen + admin backend swap | S08 | `factory up --stt X --tts Y` writes `compose.factory.yaml`; `admin/api/models/*` proxies to factory | nightly-gated; not in Phase 1 |
 
 Order: S01 → S02 → S03 ∥ S04 → S05 → S06 → S07 → S08. S03/S04 parallelizable. S05 docker tests excluded from default CI (`-m "not docker"`), run nightly.
