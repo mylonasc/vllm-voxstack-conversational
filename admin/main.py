@@ -421,6 +421,31 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
         # is stripped before forwarding to the supervisor.
         return await _forward_control(request, "/load", dict(payload))
 
+    @app.post("/api/models/plan", dependencies=[Depends(require_admin)])
+    async def plan_model(
+        request: Request,
+        payload: dict[str, Any] | None = None,
+    ) -> JSONResponse:
+        # Dry-run preview: translate the load payload through the factory
+        # bridge without touching any supervisor. Additive only; the
+        # load/unload/restart forwarding path above is unchanged.
+        try:
+            from factory.admin_bridge import admin_load_to_actions
+        except ImportError as exc:
+            raise HTTPException(
+                status_code=501, detail="factory not installed"
+            ) from exc
+        try:
+            result = admin_load_to_actions(dict(payload or {}))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if "errors" in result:
+            return JSONResponse(
+                status_code=422,
+                content={"detail": "invalid selection", "errors": result["errors"]},
+            )
+        return JSONResponse(status_code=200, content=result)
+
     @app.post("/api/models/unload", dependencies=[Depends(require_admin)])
     async def unload_model(
         request: Request,

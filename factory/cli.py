@@ -67,6 +67,21 @@ def _build_parser() -> argparse.ArgumentParser:
         "active", help="print the merged live selection (defaults offline)"
     )
     p_active.add_argument("--desired-path", default=None)
+
+    p_up = sub.add_parser(
+        "up", help="write a compose override for a selection (offline)"
+    )
+    p_up.add_argument("--stt", default=DEFAULT_STT_ID)
+    p_up.add_argument("--tts", default=DEFAULT_TTS_ID)
+    p_up.add_argument("--llm", default=DEFAULT_LLM_MODEL)
+    p_up.add_argument("--stt-device", choices=["cpu", "cuda"], default="cpu")
+    p_up.add_argument("--tts-device", choices=["cpu", "cuda"], default="cpu")
+    p_up.add_argument("--out", default="compose.factory.yaml")
+    p_up.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="print YAML to stdout instead of writing a file",
+    )
     return parser
 
 
@@ -187,6 +202,48 @@ def _cmd_active(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_up(args: argparse.Namespace) -> int:
+    from .compose import build_override, dump_compose_yaml, write_override
+    from .controller import Selection, validate
+
+    try:
+        stt = getattr(args, "stt", DEFAULT_STT_ID)
+        tts = getattr(args, "tts", DEFAULT_TTS_ID)
+        stt_id = stt if isinstance(stt, str) and stt else None
+        tts_id = tts if isinstance(tts, str) and tts else None
+        if isinstance(stt_id, str) and not stt_id.strip():
+            stt_id = None
+        if isinstance(tts_id, str) and not tts_id.strip():
+            tts_id = None
+        sel = Selection(
+            stt_id=stt_id,
+            tts_id=tts_id,
+            llm_model=getattr(args, "llm", DEFAULT_LLM_MODEL),
+            stt_device=getattr(args, "stt_device", "cpu"),
+            tts_device=getattr(args, "tts_device", "cpu"),
+        )
+        errors = validate(sel)
+        if errors:
+            print(
+                f"error: invalid selection ({len(errors)} problem(s))",
+                file=sys.stderr,
+            )
+            for item in errors:
+                print(f"{item.get('code')}: {item.get('message')}", file=sys.stderr)
+            return 2
+        compose = build_override(sel)
+        text = dump_compose_yaml(compose)
+        if getattr(args, "dry_run", False):
+            sys.stdout.write(text if text.endswith("\n") else text + "\n")
+            return 0
+        out = write_override(getattr(args, "out", "compose.factory.yaml"), sel)
+        print(out)
+        return 0
+    except Exception as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the factory CLI; never raises (errors return 2)."""
     try:
@@ -209,6 +266,8 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_services(args)
         if args.command == "active":
             return _cmd_active(args)
+        if args.command == "up":
+            return _cmd_up(args)
         print(f"error: unknown command {args.command!r}", file=sys.stderr)
         return 2
     except Exception as exc:

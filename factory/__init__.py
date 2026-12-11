@@ -7,6 +7,7 @@ submodules are stdlib-only with no import-time side effects.
 """
 
 from .active import active
+from .admin_bridge import admin_load_to_actions, admin_load_to_selection
 from .catalog import get_model, list_models
 from .compat import (
     effective_capabilities,
@@ -14,6 +15,7 @@ from .compat import (
     validate_language,
     validate_voice,
 )
+from .compose import build_override, dump_compose_yaml, write_override
 from .controller import (
     Action,
     FakeBackend,
@@ -44,9 +46,13 @@ __all__ = [
     "Selection",
     "ServingSpec",
     "active",
+    "admin_load_to_actions",
+    "admin_load_to_selection",
     "apply_selection",
+    "build_override",
     "describe_family",
     "docker_run_args",
+    "dump_compose_yaml",
     "effective_capabilities",
     "get_driver",
     "get_model",
@@ -59,4 +65,5 @@ __all__ = [
     "validate",
     "validate_language",
     "validate_voice",
+    "write_override",
 ]
