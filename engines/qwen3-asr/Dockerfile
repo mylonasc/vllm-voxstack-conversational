@@ -19,7 +19,7 @@ WORKDIR /srv/qwen3-asr
 RUN python -m pip install --no-cache-dir \
     torch --index-url https://download.pytorch.org/whl/cu126 \
     && python -m pip install --no-cache-dir \
-    "transformers>=4.50" numpy soundfile librosa accelerate fastapi "uvicorn[standard]"
+    "transformers>=4.50" numpy soundfile librosa accelerate fastapi "uvicorn[standard]" python-multipart
 
 COPY engines/qwen3-asr/server.py engines/qwen3-asr/capability.json ./
 COPY engines/harness ./harness

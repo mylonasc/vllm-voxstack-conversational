@@ -19,7 +19,7 @@ WORKDIR /srv/nemotron
 RUN python -m pip install --no-cache-dir \
     torch --index-url https://download.pytorch.org/whl/cu126 \
     && python -m pip install --no-cache-dir \
-    "transformers>=5.13" numpy soundfile librosa fastapi "uvicorn[standard]"
+    "transformers>=5.13" numpy soundfile librosa fastapi "uvicorn[standard]" python-multipart
 
 COPY engines/nemotron-streaming/server.py engines/nemotron-streaming/capability.json ./
 COPY engines/harness ./harness
