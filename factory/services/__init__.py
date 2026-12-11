@@ -7,6 +7,7 @@ from .descriptor import (
     list_services,
 )
 from .docker import DockerServiceManager
+from .gpu import GpuArbiter, GpuDecision, GpuRequest
 from .manager import FakeServiceManager, ServiceManager
 from .state import DesiredState, load_state, save_state
 
@@ -16,6 +17,9 @@ __all__ = [
     "list_services",
     "docker_run_args",
     "DockerServiceManager",
+    "GpuArbiter",
+    "GpuRequest",
+    "GpuDecision",
     "ServiceManager",
     "FakeServiceManager",
     "DesiredState",
