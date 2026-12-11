@@ -10,6 +10,7 @@ COPY deploy/requirements-admin.txt .
 RUN python -m pip install --no-cache-dir -r requirements-admin.txt
 
 COPY admin ./admin
+COPY factory ./factory
 
 RUN useradd --create-home --uid 10002 adminuser \
     && chown -R adminuser:adminuser /srv
