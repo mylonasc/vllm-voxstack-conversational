@@ -10,9 +10,11 @@ inference ported from spikes/005-qwen3-asr/server.py. Usage::
 from __future__ import annotations
 
 import argparse
+import io
 import os
 import sys
 import tempfile
+import wave
 from pathlib import Path
 
 for _p in (Path(__file__).resolve().parent, Path(__file__).resolve().parent.parent):
@@ -94,7 +96,7 @@ def main(argv: list[str] | None = None) -> int:
             Path(path).unlink(missing_ok=True)
 
     def warm() -> dict:
-        return transcribe(b"\x00\x01" * 8000, language="en", prompt=None,
+        return transcribe(_silent_wav(), language="en", prompt=None,
                           response_format="json", extras={})
 
     import json
@@ -108,6 +110,17 @@ def main(argv: list[str] | None = None) -> int:
     )
     serve(harness.create_app(), port=args.port)
     return 0
+
+
+def _silent_wav(seconds: float = 1.0, rate: int = 16000) -> bytes:
+    """Valid silent WAV for warmup (raw dummies fail RIFF parsing)."""
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(rate)
+        wav.writeframes(b"\x00" * (int(seconds * rate) * 2))
+    return buffer.getvalue()
 
 
 if __name__ == "__main__":

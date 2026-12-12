@@ -147,7 +147,7 @@ def _catalog() -> list[ModelSpec]:
                 "granite-turboctc",
                 "cpu",
                 "shared-server",
-                {"DEVICE": "cuda|cpu"},
+                {"GRANITE_DEVICE": "cuda", "GRANITE_DTYPE": "float16"},
             ),
         ),
         ModelSpec(
@@ -166,7 +166,7 @@ def _catalog() -> list[ModelSpec]:
             capability_id="qwen3-asr/qwen3-asr-1.7b",
             serving=_svc(
                 "qwen3-asr", "engines/qwen3-asr", "qwen3-asr", "cpu", "shared-server",
-                {"DEVICE": "cuda|cpu"},
+                {"QWEN_ASR_DEVICE": "cuda", "QWEN_ASR_DTYPE": "bfloat16"},
             ),
         ),
         ModelSpec(
@@ -185,7 +185,7 @@ def _catalog() -> list[ModelSpec]:
             capability_id="qwen3-asr/qwen3-asr-0.6b",
             serving=_svc(
                 "qwen3-asr", "engines/qwen3-asr", "qwen3-asr", "cpu", "shared-server",
-                {"DEVICE": "cuda|cpu"},
+                {"QWEN_ASR_DEVICE": "cuda", "QWEN_ASR_DTYPE": "bfloat16"},
             ),
         ),
         ModelSpec(
@@ -208,7 +208,7 @@ def _catalog() -> list[ModelSpec]:
                 "nemotron-streaming",
                 "exclusive-gpu",
                 "single-lane",
-                {"DEVICE": "cuda|cpu"},
+                {"NEMOTRON_DEVICE": "cuda"},
             ),
         ),
         ModelSpec(
@@ -350,7 +350,7 @@ def _catalog() -> list[ModelSpec]:
             capability_id="libra/libra-tts",
             serving=_svc(
                 "libra-tts", "engines/libra-tts", "libra-tts", "cpu", "single-lane",
-                {"LIBRA_BACKEND": "cuda|onnx"},
+                {"LIBRA_BACKEND": "cuda", "LIBRA_THREADS": "16"},
             ),
         ),
         ModelSpec(
@@ -370,7 +370,7 @@ def _catalog() -> list[ModelSpec]:
             capability_id="pocket/pocket-tts",
             serving=_svc(
                 "pocket-tts", "engines/pocket-tts", "pocket-tts", "cpu", "single-lane",
-                {"DEVICE": "cpu|cuda"},
+                {"POCKET_DEVICE": "cpu"},
             ),
         ),
         ModelSpec(

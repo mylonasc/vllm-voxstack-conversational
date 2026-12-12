@@ -151,8 +151,6 @@ def build_override(sel) -> dict:
 
         norm = _norm_device(device)
         env = dict(env_defaults)
-        if "DEVICE" in env or not env:
-            env["DEVICE"] = norm
         env.update(_cache.cache_env())
 
         cache_src = _cache.cache_source()
