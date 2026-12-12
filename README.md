@@ -7,7 +7,8 @@
 
 <p align="center">
   <a href="https://github.com/mylonasc/vllm-voxstack-conversational/actions/workflows/ci.yml"><img src="https://github.com/mylonasc/vllm-voxstack-conversational/actions/workflows/ci.yml/badge.svg" alt="CI"/></a>
-  <a href="docs/coverage.svg"><img src="docs/coverage.svg" alt="coverage: 68%"/></a>
+  <a href="docs/coverage.svg"><img src="docs/coverage.svg" alt="coverage: 86%"/></a>
+  <a href="docs/typing.svg"><img src="docs/typing.svg" alt="typing: 97%"/></a>
 </p>
 
 <p align="center">
@@ -99,6 +100,7 @@ The admin service has its own surface:
 | `GET` | `/api/status` | Supervisor phase/model/GPU + vLLM models and metrics |
 | `GET` | `/api/logs` | Tail of a `vllm serve` log (`?engine=tts` for TTS) |
 | `GET` | `/api/catalog` | Curated multi-model catalog (Voxtral + Qwen3-TTS) |
+| `POST` | `/api/models/plan` | Dry-run preview of a load payload via the factory bridge (validates + returns ordered actions, changes nothing) |
 | `POST` | `/api/models/load` | Stop the current model and start another (`"engine":"tts"` targets TTS) |
 | `POST` | `/api/models/unload` | Stop an engine and free the GPU (`{"engine":"tts"}` for TTS) |
 | `POST` | `/api/models/restart` | Restart an engine (`{"engine":"tts"}` for TTS) |
@@ -404,6 +406,14 @@ These are read by `deploy/compose.yaml`; they are not gateway settings.
 Inside Compose, `VLLM_BASE_URL` is fixed to `http://vllm:8000` so the gateway
 reaches the vLLM service. Set it to `http://127.0.0.1:8000` only when running the
 gateway directly on the host.
+
+### Factory (model selection + custom engines)
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `VOXSTACK_PORT_<FAMILY>` | unset (canonical `engines/ports.py`) | Remap one engine's host port, e.g. `VOXSTACK_PORT_GRANITE_TURBOCTC=8022`. Container ports never change. Families: `faster-whisper`, `pocket-tts`, `granite-turboctc`, `qwen3-asr`, `nemotron-streaming`, `libra-tts`, `cohere-transcribe`, `voxtral`, `qwen3-tts` |
+| `VOXSTACK_HF_CACHE` | `voxstack-hf-cache` | Shared Hugging Face weight cache for custom engines: a docker volume name or a host bind path |
+| `ENGINE_BASE_URLS` | unset (canonical localhost ports) | Gateway per-family override, e.g. `'{"granite-turboctc": "http://127.0.0.1:8022"}'` — required when an engine's host port is remapped |
 
 ### Admin service
 
@@ -766,6 +776,27 @@ python examples/python/file_transcribe.py recording.mp3 \
 
 Use `--raw` for headerless 16 kHz PCM16 input.
 
+## Selecting models and running custom engines (factory)
+
+The base Compose stack serves one fixed pair. The `factory/` module selects
+any STT/TTS/LLM combination, validates it, and emits the setup to run it —
+including the 7 custom harness engines (one container each, reachable through
+the gateway `/engines/*` proxy). Full reference:
+[factory docs](https://mylonasc.github.io/vllm-voxstack-conversational/docs/factory).
+
+```bash
+PYTHONPATH=. python -m factory list --role stt   # inspect the 17-model catalog
+PYTHONPATH=. python -m factory plan --stt <id> --tts <id>   # validate (dry-run)
+PYTHONPATH=. python -m factory up --stt <id> --tts <id> --out compose.factory.yaml
+docker compose -f deploy/compose.yaml -f compose.factory.yaml up -d <service>
+```
+
+Run custom engines **strictly sequentially** on a single GPU (the vLLM
+residents hold ~60% + ~18% of VRAM; on-demand GPU engines need them stopped
+first — CPU-first engines coexist). Port conflicts are remapped with
+`VOXSTACK_PORT_<FAMILY>` and weights are shared via `VOXSTACK_HF_CACHE`
+(see `deploy/.env.example`).
+
 ## Testing and linting
 
 The test suite runs against a fake vLLM WebSocket server; no GPU or model is
@@ -775,17 +806,23 @@ needed.
 uv venv .venv
 uv pip install --python .venv/bin/python -r requirements-dev.txt
 .venv/bin/python -m pytest
-.venv/bin/ruff check app admin agent supervisor tests examples/python
-.venv/bin/python -m compileall -q app admin agent supervisor tests examples/python
+.venv/bin/ruff check app admin agent supervisor factory tests examples/python scripts
+.venv/bin/python -m compileall -q app admin agent supervisor factory tests examples/python scripts
 ```
 
-Coverage (gateway stack: `app`, `admin`, `supervisor`) is measured with
+Coverage (`app`, `admin`, `supervisor`, `factory`) is measured with
 `pytest-cov`, also run in CI (`.github/workflows/ci.yml`). The badge in
 `docs/coverage.svg` is generated from a real run — refresh it with:
 
 ```bash
 .venv/bin/python -m pytest --cov=app --cov=admin --cov=supervisor --cov-report=term -q
 ```
+
+Typing (`docs/typing.svg`) is the share of annotated parameters and return
+annotations over the same packages, counted with stdlib `ast` (no type
+checker required). Both badges refresh together via
+`scripts/update_badges.sh` — run it before pushing a PR that changes tests
+or annotations.
 
 The Pipecat agent tests need `pipecat-ai` (installed in the agent image, not
 the gateway venv): they skip here and run with the agent image's interpreter
@@ -999,11 +1036,22 @@ admin/               admin dashboard service (separate container)
   catalog.py         curated multi-model catalog (Voxtral + Qwen3-TTS)
   config.py          admin settings
   static/            vanilla HTML/CSS/JS dashboard
+agent/               Pipecat voice-agent service (port 8103)
+  pipeline.py        per-connection STT → LLM → TTS pipeline
+  services.py        gateway-backed STT/TTS Pipecat services
+  config.py          agent settings (models, voices, prompt)
+factory/             model selection + service orchestration (stdlib-only)
+                     catalog, controller, runtimes, services/, compose gen,
+                     admin bridge, CLI — see the factory docs site page
 supervisor/          stdlib-only process supervisor (inside the vLLM container)
   supervisor.py      owns `vllm serve`, control API on port 8001
+engines/             custom engine images (Dockerfile + server + capability.json)
+  ports.py           single source of truth for every port
+  harness/           shared FastAPI serving layer for custom engines
 tests/               fake-vLLM, fake-supervisor integration tests
 examples/python/     microphone and file clients
 examples/browser/    standalone browser demos (STT, TTS, voice agent)
+scripts/             serve-demos.sh + factory_e2e_matrix.py (sequential e2e)
 deploy/              serving setup (run `docker compose -f deploy/compose.yaml up`)
   compose.yaml       vLLM + vLLM-TTS + API + admin stack
   Dockerfile         API image (includes ffmpeg)
@@ -1014,6 +1062,9 @@ deploy/              serving setup (run `docker compose -f deploy/compose.yaml u
   .env.example       copy to `.env` at the repo root to configure the stack
 spikes/              time-boxed experiments (question, harness, results); never
                      imported by serving code — see spikes/README.md
+docs/                architecture maps (stack, engines, factory setup-time,
+                     runtime voice loop) — rendered on the docs site
+.opencode/skills/voxstack-e2e/  setup + debug skill (workflows, playbook)
 ```
 
 The `speech_transcription` entry in this directory is a symlink to the original

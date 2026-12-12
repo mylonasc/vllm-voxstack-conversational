@@ -506,3 +506,70 @@ def test_supervisor_unreachable_returns_502() -> None:
     with TestClient(create_app(admin)) as client:
         assert client.get("/api/logs").status_code == 502
         assert client.post("/api/models/unload").status_code == 502
+
+
+# ---------------------------------------------------------------------------
+# POST /api/models/plan (QW5: bridge was unit-tested, route was not)
+# ---------------------------------------------------------------------------
+def test_plan_previews_stt_load(upstream) -> None:
+    _, url = upstream
+    with TestClient(create_app(make_admin(url))) as client:
+        response = client.post(
+            "/api/models/plan",
+            json={"model": "mistralai/Voxtral-Mini-4B-Realtime-2602"},
+        )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["selection"]["stt_id"] == "mistralai/Voxtral-Mini-4B-Realtime-2602"
+    assert body["selection"]["tts_id"] is None
+    kinds = [a["kind"] for a in body["actions"]]
+    assert "supervisor_load" in kinds
+
+
+def test_plan_routes_tts_engine_to_tts_slot(upstream) -> None:
+    _, url = upstream
+    with TestClient(create_app(make_admin(url))) as client:
+        response = client.post(
+            "/api/models/plan",
+            json={
+                "model": "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice",
+                "engine": "tts",
+            },
+        )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["selection"]["tts_id"] == "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
+    assert body["selection"]["stt_id"] is None
+
+
+def test_plan_missing_model_is_400(upstream) -> None:
+    _, url = upstream
+    with TestClient(create_app(make_admin(url))) as client:
+        assert client.post("/api/models/plan", json={}).status_code == 400
+        assert client.post("/api/models/plan", json={"model": "  "}).status_code == 400
+
+
+def test_plan_invalid_model_is_422(upstream) -> None:
+    _, url = upstream
+    with TestClient(create_app(make_admin(url))) as client:
+        response = client.post(
+            "/api/models/plan", json={"model": "no/such-model"}
+        )
+    assert response.status_code == 422
+    assert response.json()["detail"] == "invalid selection"
+
+
+def test_plan_requires_admin_key_when_configured(upstream) -> None:
+    _, url = upstream
+    admin = make_admin(url, admin_api_key="sekret")
+    with TestClient(create_app(admin)) as client:
+        assert client.post(
+            "/api/models/plan",
+            json={"model": "mistralai/Voxtral-Mini-4B-Realtime-2602"},
+        ).status_code == 401
+        ok = client.post(
+            "/api/models/plan",
+            json={"model": "mistralai/Voxtral-Mini-4B-Realtime-2602"},
+            headers={"X-Admin-Key": "sekret"},
+        )
+        assert ok.status_code == 200

@@ -1,7 +1,9 @@
 """Tests for the in-container vLLM supervisor.
 
-These cover argument construction and request validation; the process
-lifecycle itself is exercised by hand against a real GPU.
+Covers argument construction, request validation, and — via
+``test_supervisor_lifecycle.py`` with a fake ``vllm serve`` — the process
+lifecycle (start → ready → restart → unload, state persistence, SIGKILL
+fallback).
 """
 
 from __future__ import annotations

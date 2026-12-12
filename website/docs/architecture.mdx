@@ -42,6 +42,29 @@ infers the family from the model id).
 - **Voice agent loop** — browser `/ws` on the agent → gateway batch STT →
   OpenAI LLM → gateway TTS → speaker. See [Voice agent](./agent).
 
+## Factory control plane (setup-time)
+
+Engine selection is a separate setup-time step owned by the `factory/` module:
+pick STT/TTS/LLM once, validate the combination, then start the engines.
+
+<img src={useBaseUrl("/img/architecture-factory.svg")} alt="VoxStack factory control plane: CLI, factory core, actuators, surfaces" width="100%" />
+
+- `python -m factory list|ports|plan|up|services|active` — inspect, validate
+  (dry-run) and emit `compose.factory.yaml`; `VOXSTACK_PORT_<FAMILY>` remaps a
+  taken host port, `VOXSTACK_HF_CACHE` shares one weight cache across engines.
+- The controller plans ordered actions (`stop → supervisor_load →
+  `start_service` → `wait_ready`); the admin dashboard previews them at
+  `POST /api/models/plan` without touching supervisors.
+
+## Runtime voice loop (request-time)
+
+<img src={useBaseUrl("/img/architecture-runtime.svg")} alt="VoxStack runtime voice loop: browser, agent, gateway, engines, cloud LLM" width="100%" />
+
+One browser turn: mic PCM → Silero VAD → gateway batch STT → streamed LLM
+tokens → gateway TTS → speaker PCM. Only the LLM call leaves the box; the
+gateway's `/engines/*` proxy addresses custom engines directly for
+non-resident STT/TTS probes.
+
 ## Helper UIs
 
 | UI | URL | Purpose |

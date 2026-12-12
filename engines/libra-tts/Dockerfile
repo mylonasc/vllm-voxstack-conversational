@@ -13,7 +13,7 @@ ENV PYTHONUNBUFFERED=1 \
     HF_HOME=/cache/huggingface
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg libsndfile1 git \
+    && apt-get install -y --no-install-recommends ffmpeg libsndfile1 git cmake build-essential \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /srv/libra
@@ -22,7 +22,7 @@ RUN python -m pip install --no-cache-dir \
     torch --index-url https://download.pytorch.org/whl/cu126 \
     && python -m pip install --no-cache-dir \
     "libra-tts[ja] @ https://github.com/ekambrar100/Libra-TTS/archive/refs/heads/main.zip" \
-    numpy fastapi "uvicorn[standard]"
+    numpy fastapi "uvicorn[standard]" onnxruntime python-multipart
 
 COPY engines/libra-tts/server.py engines/libra-tts/capability.json ./
 COPY engines/harness ./harness

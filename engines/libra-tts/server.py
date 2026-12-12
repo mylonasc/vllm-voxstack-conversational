@@ -66,7 +66,7 @@ def main(argv: list[str] | None = None) -> int:
             yield pcm[offset:offset + FRAME_SAMPLES * 2], SAMPLE_RATE
 
     def warm() -> None:
-        for _ in synthesize("warmup", voice="nina", language=None,
+        for _ in synthesize("warmup", voice="nina", language="en",
                             style=None, extras={}):
             pass
 

@@ -17,9 +17,9 @@ RUN apt-get update \
 WORKDIR /srv/granite
 
 RUN python -m pip install --no-cache-dir \
-    torch --index-url https://download.pytorch.org/whl/cu126 \
+    torch torchaudio --index-url https://download.pytorch.org/whl/cu126 \
     && python -m pip install --no-cache-dir \
-    "transformers>=4.45" numpy soundfile librosa fastapi "uvicorn[standard]"
+    "transformers>=4.45" numpy soundfile librosa fastapi "uvicorn[standard]" python-multipart
 
 COPY engines/granite-turboctc/server.py engines/granite-turboctc/capability.json ./
 COPY spikes/004-granite-stt/wavutil.py ./

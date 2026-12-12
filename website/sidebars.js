@@ -4,6 +4,7 @@ const sidebars = {
     "intro",
     "architecture",
     "setup",
+    "factory",
     "agent",
     {
       type: "category",
