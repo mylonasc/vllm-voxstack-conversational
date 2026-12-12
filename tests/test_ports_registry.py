@@ -114,7 +114,12 @@ def test_nightly_matches_registry() -> None:
 
 def test_graphics_use_registered_ports() -> None:
     known = {p for entry in PORTS.values() for p in entry.values() if p}
-    for svg in ["docs/architecture.svg", "docs/architecture-engines.svg"]:
+    for svg in [
+        "docs/architecture.svg",
+        "docs/architecture-engines.svg",
+        "docs/architecture-factory.svg",
+        "docs/architecture-runtime.svg",
+    ]:
         text = (ROOT / svg).read_text()
         for port in sorted(set(map(int, re.findall(r":(\d{4})\b", text)))):
             assert port in known, f"{svg}: :{port} is not in engines/ports.py"

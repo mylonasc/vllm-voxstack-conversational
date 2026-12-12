@@ -1,0 +1,136 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="660" role="img" aria-label="VoxStack runtime voice loop">
+  <title>VoxStack runtime voice loop (request-time)</title>
+  <defs>
+    <marker id="arrowR-core" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#6ea8fe"/>
+    </marker>
+    <marker id="arrowR-ui" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#41d18f"/>
+    </marker>
+    <marker id="arrowR-ext" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#e8b93e"/>
+    </marker>
+    <style>
+      text { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+      .box { fill: #161b26; stroke: #2a2f3d; stroke-width: 1.5; }
+      .title { fill: #e7e9ee; font-size: 15px; font-weight: 700; }
+      .sub { fill: #9aa3b5; font-size: 12px; }
+      .port-core { fill: #6ea8fe; font-size: 12px; }
+      .port-ui { fill: #41d18f; font-size: 12px; }
+      .port-ext { fill: #e8b93e; font-size: 12px; }
+      .edge-core { stroke: #6ea8fe; stroke-width: 1.6; fill: none; }
+      .edge-ui { stroke: #41d18f; stroke-width: 1.6; fill: none; }
+      .edge-ext { stroke: #e8b93e; stroke-width: 1.6; fill: none; }
+      .edge-label { fill: #9aa3b5; font-size: 11.5px; paint-order: stroke; stroke: #101218; stroke-width: 3px; }
+      .note { fill: #9aa3b5; font-size: 12px; }
+      .legend { fill: #9aa3b5; font-size: 12.5px; }
+      .head { fill: #e7e9ee; font-size: 17px; font-weight: 700; }
+    </style>
+  </defs>
+
+  <rect x="2" y="2" width="1156" height="656" rx="14" fill="#101218" stroke="#2a2f3d"/>
+  <text x="24" y="38" class="head">Runtime voice loop (request-time)</text>
+  <text x="24" y="58" class="note">One browser turn: mic → VAD → STT → LLM → TTS → speaker. Engine selection happens at setup-time (architecture-factory.svg).</text>
+
+  <!-- Browser (UI) -->
+  <rect x="24" y="80" width="220" height="240" rx="12" class="box"/>
+  <rect x="24" y="80" width="5" height="240" rx="2.5" fill="#41d18f"/>
+  <text x="42" y="108" class="title">Browser</text>
+  <text x="148" y="108" class="port-ui">:5173</text>
+  <text x="42" y="132" class="sub">agent.html — Talk button</text>
+  <text x="42" y="152" class="sub">mic PCM16 16 kHz out</text>
+  <text x="42" y="172" class="sub">speaker PCM in (played)</text>
+  <text x="42" y="192" class="sub">WS /ws + SSE /events</text>
+  <text x="42" y="220" class="sub">index.html — /v1/stream STT</text>
+  <text x="42" y="240" class="sub">tts.html — speech + download</text>
+  <text x="42" y="268" class="sub">transcript · tokens · stages</text>
+  <text x="42" y="296" class="port-ui">secure context only</text>
+
+  <!-- Agent (core) -->
+  <rect x="276" y="80" width="270" height="320" rx="12" class="box"/>
+  <rect x="276" y="80" width="5" height="320" rx="2.5" fill="#6ea8fe"/>
+  <text x="294" y="108" class="title">Voice agent (Pipecat)</text>
+  <text x="494" y="108" class="port-core">:8103</text>
+  <text x="294" y="132" class="sub">RawPcmSerializer over /ws</text>
+  <text x="294" y="152" class="sub">Silero VAD (local, ONNX CPU)</text>
+  <text x="294" y="172" class="sub">segment → gateway batch STT</text>
+  <text x="294" y="192" class="sub">LLM reply (streamed tokens)</text>
+  <text x="294" y="212" class="sub">sentence → gateway TTS</text>
+  <text x="294" y="232" class="sub">observer → SSE /events</text>
+  <text x="294" y="260" class="sub">voices from /v1/models</text>
+  <text x="294" y="280" class="sub">?voice= per-tab override</text>
+  <text x="294" y="300" class="sub">clone:&lt;id&gt; when enabled</text>
+  <text x="294" y="328" class="sub">only LLM call leaves the box</text>
+  <text x="294" y="348" class="sub">needs OPENAI_API_KEY</text>
+  <text x="294" y="376" class="port-core">1 pipeline / connection</text>
+
+  <!-- Gateway (core) -->
+  <rect x="578" y="80" width="264" height="320" rx="12" class="box"/>
+  <rect x="578" y="80" width="5" height="320" rx="2.5" fill="#6ea8fe"/>
+  <text x="596" y="108" class="title">Gateway</text>
+  <text x="740" y="108" class="port-core">:8100</text>
+  <text x="596" y="132" class="sub">WS /v1/stream — simple PCM</text>
+  <text x="596" y="152" class="sub">WS /v1/realtime — passthrough</text>
+  <text x="596" y="172" class="sub">POST /v1/audio/transcriptions</text>
+  <text x="596" y="192" class="sub">POST /v1/audio/speech (+stream)</text>
+  <text x="596" y="212" class="sub">POST /v1/voices — clone:&lt;id&gt;</text>
+  <text x="596" y="232" class="sub">ANY /engines/* — engine proxy</text>
+  <text x="596" y="252" class="sub">GET /v1/models + capabilities</text>
+  <text x="596" y="280" class="sub">auth · limits · typed errors</text>
+  <text x="596" y="300" class="sub">ffmpeg → 16 kHz PCM16</text>
+  <text x="596" y="328" class="sub">native rate, resample at edge</text>
+  <text x="596" y="348" class="sub">16k in · native rate out</text>
+  <text x="596" y="376" class="port-core">MAX_SESSIONS=4</text>
+
+  <!-- Engines (core) -->
+  <rect x="874" y="80" width="262" height="320" rx="12" class="box"/>
+  <rect x="874" y="80" width="5" height="320" rx="2.5" fill="#6ea8fe"/>
+  <text x="892" y="108" class="title">Engines</text>
+  <text x="892" y="132" class="sub">vLLM STT :8000 · Voxtral</text>
+  <text x="892" y="152" class="sub">streaming · sub-500 ms delay</text>
+  <text x="892" y="172" class="sub">vLLM-Omni TTS :8002 · Qwen3</text>
+  <text x="892" y="192" class="sub">CustomVoice · SSE deltas</text>
+  <text x="892" y="220" class="sub">harness STT :8019 :8007 :8012</text>
+  <text x="892" y="240" class="sub">harness TTS :8016 :8005</text>
+  <text x="892" y="260" class="sub">cohere :8021 (dedicated)</text>
+  <text x="892" y="288" class="sub">supervisor :8001 (internal)</text>
+  <text x="892" y="308" class="sub">one model per process</text>
+  <text x="892" y="336" class="sub">lock + queue · 429 + depth</text>
+  <text x="892" y="356" class="sub">warm() gates /ready</text>
+  <text x="892" y="376" class="port-core">detail: engines map</text>
+
+  <!-- LLM cloud (external) -->
+  <rect x="874" y="420" width="262" height="100" rx="12" class="box"/>
+  <rect x="874" y="420" width="5" height="100" rx="2.5" fill="#e8b93e"/>
+  <text x="892" y="448" class="title">OpenAI gpt-4o</text>
+  <text x="892" y="472" class="sub">Responses API (streamed)</text>
+  <text x="892" y="492" class="sub">short spoken-style replies</text>
+
+  <!-- Edges -->
+  <line x1="244" y1="200" x2="276" y2="200" class="edge-ui" marker-end="url(#arrowR-ui)"/>
+  <text x="246" y="192" class="edge-label">PCM16 /ws</text>
+  <line x1="411" y1="400" x2="220" y2="400" class="edge-ui" marker-end="url(#arrowR-ui)"/>
+  <text x="222" y="392" class="edge-label">PCM audio out</text>
+  <line x1="546" y1="200" x2="578" y2="200" class="edge-core" marker-end="url(#arrowR-core)"/>
+  <text x="548" y="192" class="edge-label">batch STT</text>
+  <line x1="546" y1="250" x2="578" y2="250" class="edge-core" marker-end="url(#arrowR-core)"/>
+  <text x="548" y="242" class="edge-label">sentence TTS</text>
+  <path d="M 546 330 L 800 330 L 800 420 L 874 420" class="edge-ext" marker-end="url(#arrowR-ext)"/>
+  <text x="802" y="380" class="edge-label">Responses API</text>
+  <line x1="842" y1="200" x2="874" y2="200" class="edge-core" marker-end="url(#arrowR-core)"/>
+  <text x="844" y="192" class="edge-label">transcribe</text>
+  <line x1="842" y1="250" x2="874" y2="250" class="edge-core" marker-end="url(#arrowR-core)"/>
+  <text x="844" y="242" class="edge-label">synthesize</text>
+
+  <!-- Legend -->
+  <circle cx="580" cy="592" r="5" fill="#6ea8fe"/>
+  <text x="592" y="596" class="legend">core backend</text>
+  <circle cx="730" cy="592" r="5" fill="#e8b93e"/>
+  <text x="742" y="596" class="legend">external service</text>
+  <circle cx="890" cy="592" r="5" fill="#41d18f"/>
+  <text x="902" y="596" class="legend">user interface</text>
+
+  <!-- Footnote -->
+  <text x="24" y="622" class="note">Turn profile: turn-based-cascaded, gateway-orchestrated (external VAD + endpointing; duplex profiles bypass it — see EPIC §4.3).</text>
+  <text x="24" y="640" class="note">Deltas are typed semantics: revisable STT partials (segment id + revision) one way, ordered TTS chunks (seq + final) the other.</text>
+</svg>
