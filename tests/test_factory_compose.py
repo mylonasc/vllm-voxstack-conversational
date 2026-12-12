@@ -41,8 +41,9 @@ def test_custom_harness_cpu_has_no_deploy() -> None:
     svc = override["services"]["faster-whisper"]
     assert svc["image"]
     assert svc["ports"] == ["8019:8019"]
-    assert svc["volumes"] == ["hf-cache:/cache/huggingface"]
+    assert svc["volumes"] == ["voxstack-hf-cache:/cache/huggingface"]
     assert isinstance(svc["environment"], dict)
+    assert svc["environment"]["HF_HOME"] == "/cache/huggingface"
     assert "deploy" not in svc
 
 

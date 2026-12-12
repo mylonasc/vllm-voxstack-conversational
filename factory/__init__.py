@@ -8,6 +8,12 @@ submodules are stdlib-only with no import-time side effects.
 
 from .active import active
 from .admin_bridge import admin_load_to_actions, admin_load_to_selection
+from .cache import (
+    cache_env,
+    cache_mount_args,
+    cache_source,
+    is_named_volume,
+)
 from .catalog import get_model, list_models
 from .compat import (
     effective_capabilities,
@@ -23,6 +29,12 @@ from .controller import (
     apply_selection,
     plan,
     validate,
+)
+from .ports import (
+    canonical_container_port,
+    canonical_host_port,
+    engine_url,
+    host_port,
 )
 from .runtimes import get_driver
 from .services.descriptor import describe_family, docker_run_args, list_services
@@ -50,12 +62,20 @@ __all__ = [
     "admin_load_to_selection",
     "apply_selection",
     "build_override",
+    "cache_env",
+    "cache_mount_args",
+    "cache_source",
+    "canonical_container_port",
+    "canonical_host_port",
     "describe_family",
     "docker_run_args",
     "dump_compose_yaml",
     "effective_capabilities",
+    "engine_url",
     "get_driver",
     "get_model",
+    "host_port",
+    "is_named_volume",
     "list_models",
     "list_services",
     "load_state",

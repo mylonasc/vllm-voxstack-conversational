@@ -57,9 +57,7 @@ def _build_parser() -> argparse.ArgumentParser:
     svc_sub.add_parser("list", help="list one descriptor per family")
     p_status = svc_sub.add_parser("status", help="show ports/URLs for one family")
     p_status.add_argument("family")
-    p_logs = svc_sub.add_parser(
-        "logs", help="show recent logs (offline fake backend)"
-    )
+    p_logs = svc_sub.add_parser("logs", help="show recent logs (offline fake backend)")
     p_logs.add_argument("family")
     p_logs.add_argument("--tail", type=int, default=100)
 
@@ -67,6 +65,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "active", help="print the merged live selection (defaults offline)"
     )
     p_active.add_argument("--desired-path", default=None)
+
+    p_ports = sub.add_parser(
+        "ports", help="show effective engine ports (canonical + env overrides)"
+    )
+    p_ports.add_argument("--family", default=None, help="single serving family")
 
     p_up = sub.add_parser(
         "up", help="write a compose override for a selection (offline)"
@@ -92,7 +95,9 @@ def _cmd_list(args: argparse.Namespace) -> int:
     if args.compatible_only:
         models = [m for m in models if m.gateway_compatible]
     for spec in models:
-        print(f"{spec.id} | {spec.role} | {spec.runtime} | {spec.params} | {spec.license}")
+        print(
+            f"{spec.id} | {spec.role} | {spec.runtime} | {spec.params} | {spec.license}"
+        )
     return 0
 
 
@@ -202,6 +207,33 @@ def _cmd_active(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_ports(args: argparse.Namespace) -> int:
+    from . import ports as _ports
+    from .services.descriptor import describe_family, list_services
+
+    if args.family:
+        desc = describe_family(args.family)
+        if desc is None:
+            print(f"error: unknown family {args.family!r}", file=sys.stderr)
+            return 2
+        pairs = [(args.family, desc)]
+    else:
+        pairs = [(d.family, d) for d in list_services()]
+    for fam, desc in pairs:
+        if desc is None:
+            continue
+        canon = _ports.canonical_host_port(fam)
+        overridden = (
+            f" (override {canon} -> {desc.host_port})"
+            if desc.host_port != canon
+            else ""
+        )
+        print(
+            f"{fam}: host={desc.host_port} container={desc.container_port}{overridden} [{_ports.env_name(fam)}]"
+        )
+    return 0
+
+
 def _cmd_up(args: argparse.Namespace) -> int:
     from .compose import build_override, dump_compose_yaml, write_override
     from .controller import Selection, validate
@@ -266,6 +298,8 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_services(args)
         if args.command == "active":
             return _cmd_active(args)
+        if args.command == "ports":
+            return _cmd_ports(args)
         if args.command == "up":
             return _cmd_up(args)
         print(f"error: unknown command {args.command!r}", file=sys.stderr)

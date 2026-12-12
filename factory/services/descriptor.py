@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from .. import cache as _cache
+from .. import ports as _ports
 from ..catalog import list_models
 from ..spec import GpuClass
 
@@ -72,11 +74,17 @@ def describe_family(family: str) -> ServiceDescriptor | None:
         raw = caps.get("concurrency")
         if isinstance(raw, str) and raw:
             concurrency = raw
-    health_url, ready_url, models_url = _urls(serving.host_port)
+    # Effective host port: VOXSTACK_PORT_<FAMILY> wins over the registry so a
+    # host-level conflict (e.g. another service on 8007) never blocks a run.
+    try:
+        host = _ports.host_port(serving.family)
+    except ValueError:
+        host = serving.host_port
+    health_url, ready_url, models_url = _urls(host)
     return ServiceDescriptor(
         family=serving.family,
         image=serving.image,
-        host_port=serving.host_port,
+        host_port=host,
         container_port=serving.container_port,
         gpu_class=serving.gpu_class,
         concurrency=concurrency,
@@ -106,16 +114,24 @@ def docker_run_args(
     device: str = "cpu",
     name_prefix: str = "voxstack-",
     extra_env: dict[str, str] | None = None,
-    hf_cache: str = "/cache/huggingface",
+    hf_cache: str | None = None,
 ) -> list[str]:
-    """Build a `docker run` argv for a descriptor (no docker import needed)."""
+    """Build a `docker run` argv for a descriptor (no docker import needed).
+
+    ``hf_cache`` selects the shared weight-cache reference (volume name or
+    host path); the default follows ``VOXSTACK_HF_CACHE`` so re-runs reuse
+    already-downloaded weights. ``HF_HOME``/``HF_HUB_CACHE`` are always
+    exported so hub clients honor the mount even in images that do not set
+    them (e.g. pocket-tts).
+    """
     args = ["docker", "run", "--rm", "--name", f"{name_prefix}{desc.family}"]
     if desc.host_port is not None and desc.container_port is not None:
         args += ["-p", f"{desc.host_port}:{desc.container_port}"]
     if device == "cuda" and desc.gpu_class in ("resident", "exclusive-gpu"):
         args += ["--gpus", "all"]
-    args += ["-v", f"{hf_cache}:/cache/huggingface"]
+    args += _cache.cache_mount_args(hf_cache or _cache.cache_source())
     merged: dict[str, str] = dict(desc.env_defaults or {})
+    merged.update(_cache.cache_env())
     if extra_env:
         for key, value in extra_env.items():
             merged[str(key)] = str(value)

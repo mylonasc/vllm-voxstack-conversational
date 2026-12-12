@@ -55,7 +55,12 @@ def build_override(sel) -> dict:
       ``gpu_class == "exclusive-gpu"``.
     * ``None`` ids (or unknown ids) are skipped. Empty selection ->
       ``{"services": {}}``.
+    * Host ports follow ``VOXSTACK_PORT_<FAMILY>`` overrides; custom
+      services share one weight cache (``VOXSTACK_HF_CACHE``) plus
+      ``HF_HOME``/``HF_HUB_CACHE`` env so re-runs never re-download.
     """
+    from factory import cache as _cache
+    from factory import ports as _ports
     from factory.catalog import get_model
     from factory.services.descriptor import describe_family
 
@@ -123,13 +128,19 @@ def build_override(sel) -> dict:
             if serving is None:
                 continue
             image = getattr(serving, "image", "")
-            host = getattr(serving, "host_port", None)
+            try:
+                host = _ports.host_port(fam)
+            except ValueError:
+                host = getattr(serving, "host_port", None)
             container = getattr(serving, "container_port", None)
             env_defaults = dict(getattr(serving, "env_defaults", {}) or {})
             gpu_class = str(getattr(serving, "gpu_class", "cpu") or "cpu")
         else:
             image = desc.image
-            host = desc.host_port
+            try:
+                host = _ports.host_port(fam)
+            except ValueError:
+                host = desc.host_port
             container = desc.container_port
             env_defaults = dict(desc.env_defaults or {})
             gpu_class = str(desc.gpu_class or "cpu")
@@ -140,16 +151,16 @@ def build_override(sel) -> dict:
 
         norm = _norm_device(device)
         env = dict(env_defaults)
-        if not env:
-            env = {"DEVICE": norm}
-        elif "DEVICE" in env:
+        if "DEVICE" in env or not env:
             env["DEVICE"] = norm
+        env.update(_cache.cache_env())
 
+        cache_src = _cache.cache_source()
         svc: dict = {
             "image": image,
             "ports": ports,
             "environment": env,
-            "volumes": ["hf-cache:/cache/huggingface"],
+            "volumes": [f"{cache_src}:/cache/huggingface"],
         }
         if norm == "cuda" and gpu_class == "exclusive-gpu":
             svc["deploy"] = {
@@ -167,7 +178,17 @@ def build_override(sel) -> dict:
             }
         services[fam] = svc
 
-    return {"services": services}
+    out: dict = {"services": services}
+    if any(
+        getattr(s, "runtime", None) == "custom-harness"
+        for s in (stt_spec, tts_spec)
+        if s is not None
+    ):
+        from factory import cache as _cache_mod
+
+        if _cache_mod.is_named_volume():
+            out["volumes"] = {_cache_mod.cache_source(): {}}
+    return out
 
 
 def _quote_str(value: str) -> str:

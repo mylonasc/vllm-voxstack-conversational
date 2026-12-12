@@ -77,12 +77,14 @@ def test_docker_run_args_ports_and_gpus() -> None:
     cpu_cuda_args = docker_run_args(cpu, device="cuda")
     assert "--gpus" not in cpu_cuda_args
 
-    # env defaults + override + volume.
+    # env defaults + override + shared cache volume + hub env.
     env_args = docker_run_args(cpu, extra_env={"WHISPER_MODEL_SIZE": "small"})
     assert "-v" in env_args
-    assert "/cache/huggingface:/cache/huggingface" in env_args
+    assert "voxstack-hf-cache:/cache/huggingface" in env_args
     assert "-e" in env_args
     assert "WHISPER_MODEL_SIZE=small" in env_args
+    assert "HF_HOME=/cache/huggingface" in env_args
+    assert "HF_HUB_CACHE=/cache/huggingface/hub" in env_args
     assert env_args[-1] == cpu.image
 
     custom = docker_run_args(
