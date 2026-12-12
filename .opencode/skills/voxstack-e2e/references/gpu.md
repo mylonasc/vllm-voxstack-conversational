@@ -40,6 +40,12 @@ supervisor phase `error`.
 4. Last resort: host reboot (GPU state survives container teardown in rare
    cases). Never reboot without user confirmation — other services share it.
 
+Proven in live runs: all six custom engines downloaded weights once into
+`voxstack-hf-cache` and reused them across rebuilds and restarts with no
+re-downloads. (The `expandable_segments` hint occasionally embedded in
+PyTorch OOM text signals fragmentation — still reboot the *stack*, not
+the host.)
+
 ## Swap-in / swap-out template (cohere example)
 
 ```bash

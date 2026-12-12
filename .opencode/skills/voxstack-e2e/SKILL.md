@@ -72,7 +72,8 @@ VRAM budgets and swap procedures: `references/gpu.md`.
 binary PCM out; append ~1.5 s trailing silence so Silero VAD endpoints the turn).
 Resample test wavs with `app.adapters.audio.wav_to_pcm16` + `resample_mono`.
 Note: the agent always uses the gateway's *resident* STT/TTS — the WS loop only
-covers non-resident engines indirectly. For custom engines, probe their
+covers non-resident engines indirectly (validated end to end on C1: 4.2 s spoken
+reply to a real greeting clip). For custom engines, probe their
 endpoints directly (sound in → text, text → sound) instead of forcing them
 through the agent.
 
@@ -88,7 +89,7 @@ through the agent.
 | `ModuleNotFoundError: torchaudio / accelerate / onnxruntime` at engine start | Transformers audio backends need them; not in slim image | granite: `torchaudio`; nemotron: `accelerate`; libra: `onnxruntime` (+`cmake build-essential` at build) |
 | `HTTP 404 ... model 'cohere' does not exist` | Server serves the full HF id, adapter default short name | Pass full id (`CohereLabs/cohere-transcribe-2.0-vllm`) |
 | `HTTP 400 Invalid or unsupported audio file` on cohere | Adapter posts raw PCM (`audio/x-pcm`); this server wants WAV | Probe with real WAV; adapter needs a WAV-framing option (open gap) |
-| TTS `torch.OutOfMemoryError`, 35 MB free, proc holding ~6 GB | Over-subscribed split (STT ~15.6 GB resident) | Full `compose down` + fresh `up -d`; if still failing, TTS-alone to isolate; reduce STT budget or run sequentially (see `references/gpu.md`) |
+| TTS `torch.OutOfMemoryError`, 35 MB free, proc holding ~6 GB | Over-subscribed split (STT ~15.6 GB resident) | Full `compose down` + fresh `up -d`; if still failing, TTS-alone to isolate; reduce STT budget or run sequentially (see `references/gpu.md`). The PyTorch hint `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` in the OOM text signals fragmentation, not a leak — still reboot the stack, not the host. |
 | Defunct `VLLM::StageEngi` + pinned GBs after failed loads | Unclean kills leave core procs/zombies | `compose down` (removes containers); check `nvidia-smi` returns to ~1.7 GB baseline before retrying |
 | Empty `/health` on cohere image, but `/v1/models` answers | That image build has no `/health` route | Use `/v1/models` for liveness there |
 
