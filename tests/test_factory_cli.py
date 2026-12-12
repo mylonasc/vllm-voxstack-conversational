@@ -10,6 +10,7 @@ VOXTRAL_ID = "mistralai/Voxtral-Mini-4B-Realtime-2602"
 QWEN06_ID = "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
 NEMOTRON_ID = "nvidia/nemotron-speech-streaming-en-0.6b"
 LIBRA_ID = "Ekam/Libra-TTS"
+FASTER_WHISPER_ID = "Systran/faster-whisper-base"
 
 
 def test_public_api_surface() -> None:
@@ -178,3 +179,38 @@ def test_main_never_raises(capsys) -> None:
     assert main(["list", "--role", "bogus"]) == 2
     assert main(["plan", "--stt-device", "bogus"]) == 2
     capsys.readouterr()
+
+
+def test_up_dry_run_prints_yaml(capsys) -> None:
+    rc = main(
+        ["up", "--stt", FASTER_WHISPER_ID, "--tts", QWEN06_ID, "--dry-run"]
+    )
+    out = capsys.readouterr().out
+    assert rc == 0, out
+    assert "services:" in out
+    assert "faster-whisper" in out
+    assert QWEN06_ID in out
+
+
+def test_up_writes_file(tmp_path, capsys) -> None:
+    target = tmp_path / "compose.factory.yaml"
+    rc = main(["up", "--stt", FASTER_WHISPER_ID, "--tts", QWEN06_ID, "--out", str(target)])
+    assert rc == 0
+    text = target.read_text(encoding="utf-8")
+    assert "faster-whisper" in text
+    assert QWEN06_ID in text
+
+
+def test_up_invalid_selection_returns_two(capsys) -> None:
+    rc = main(["up", "--stt", "no/such-model", "--tts", QWEN06_ID, "--dry-run"])
+    assert rc == 2
+    err = capsys.readouterr().err
+    assert "invalid selection" in err
+
+
+def test_ports_single_family(capsys) -> None:
+    assert main(["ports", "--family", "faster-whisper"]) == 0
+    out = capsys.readouterr().out
+    assert "faster-whisper" in out
+    assert "8019" in out
+    assert main(["ports", "--family", "no-such"]) == 2

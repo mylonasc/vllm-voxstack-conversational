@@ -89,3 +89,85 @@ def test_write_override_round_trip(tmp_path) -> None:
     assert VOXTRAL_ID in text
     assert QWEN06_ID in text
     assert "services:" in text
+
+
+def test_port_remap_flows_into_ports_not_container(
+    monkeypatch, tmp_path=None
+) -> None:
+    """VOXSTACK_PORT_<FAMILY> remaps the host side only (QW6)."""
+    import os
+
+    from factory import ports as _ports
+
+    monkeypatch.setenv("VOXSTACK_PORT_FASTER_WHISPER", "8029")
+    sel = Selection(stt_id=FASTER_WHISPER_ID, tts_id=None)
+    override = build_override(sel)
+    svc = override["services"]["faster-whisper"]
+    assert svc["ports"] == ["8029:8019"], (
+        "host remap must change published port, never the container port"
+    )
+    # Effective URL follows the remap.
+    assert _ports.engine_url("faster-whisper") == "http://127.0.0.1:8029"
+    # Invalid overrides fail fast instead of binding the wrong port.
+    monkeypatch.setenv("VOXSTACK_PORT_FASTER_WHISPER", "notaport")
+    try:
+        _ports.host_port("faster-whisper")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("non-numeric VOXSTACK_PORT_* must raise ValueError")
+    # Cleanup check: unset falls back to canonical.
+    monkeypatch.delenv("VOXSTACK_PORT_FASTER_WHISPER")
+    assert os.environ.get("VOXSTACK_PORT_FASTER_WHISPER") is None
+
+
+def test_host_bind_cache_has_no_top_level_volumes(monkeypatch) -> None:
+    """Host-path VOXSTACK_HF_CACHE must not emit a top-level volumes key."""
+    monkeypatch.setenv("VOXSTACK_HF_CACHE", "/mnt/big/hf-cache")
+    sel = Selection(stt_id=FASTER_WHISPER_ID, tts_id=None)
+    override = build_override(sel)
+    svc = override["services"]["faster-whisper"]
+    assert svc["volumes"] == ["/mnt/big/hf-cache:/cache/huggingface"]
+    assert "volumes" not in override, (
+        "host bind must not create a top-level volumes section"
+    )
+    assert svc["environment"]["HF_HOME"] == "/cache/huggingface"
+    assert svc["environment"]["HF_HUB_CACHE"] == "/cache/huggingface/hub"
+
+
+def test_named_volume_cache_emits_top_level_volumes(monkeypatch) -> None:
+    monkeypatch.setenv("VOXSTACK_HF_CACHE", "my-vol")
+    sel = Selection(stt_id=FASTER_WHISPER_ID, tts_id=None)
+    override = build_override(sel)
+    assert override["volumes"] == {"my-vol": {}}
+    assert override["services"]["faster-whisper"]["volumes"] == [
+        "my-vol:/cache/huggingface"
+    ]
+
+
+def test_compose_config_accepts_generated_override(tmp_path) -> None:
+    """QW4: the generator's product must be consumable by docker compose.
+
+    Runs `docker compose -f deploy/compose.yaml -f <gen> config` (no images,
+    no GPU, just the CLI). Skipped when docker is unavailable.
+    """
+    import shutil
+    import subprocess
+
+    if shutil.which("docker") is None:
+        import pytest
+
+        pytest.skip("docker CLI not available")
+    sel = Selection(stt_id=FASTER_WHISPER_ID, tts_id=QWEN06_ID)
+    target = tmp_path / "compose.factory.yaml"
+    write_override(target, sel)
+    base = str((__import__("pathlib").Path(__file__).resolve().parent.parent / "deploy" / "compose.yaml"))
+    proc = subprocess.run(
+        ["docker", "compose", "-f", base, "-f", str(target), "config"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert proc.returncode == 0, f"docker compose config failed:\n{proc.stderr[:2000]}"
+    assert "faster-whisper" in proc.stdout
+    assert "vllm-tts" in proc.stdout
