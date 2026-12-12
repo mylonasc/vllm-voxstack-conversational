@@ -8,6 +8,7 @@
 <p align="center">
   <a href="https://github.com/mylonasc/vllm-voxstack-conversational/actions/workflows/ci.yml"><img src="https://github.com/mylonasc/vllm-voxstack-conversational/actions/workflows/ci.yml/badge.svg" alt="CI"/></a>
   <a href="docs/coverage.svg"><img src="docs/coverage.svg" alt="coverage: 86%"/></a>
+  <a href="docs/typing.svg"><img src="docs/typing.svg" alt="typing: 97%"/></a>
 </p>
 
 <p align="center">
@@ -816,6 +817,12 @@ Coverage (`app`, `admin`, `supervisor`, `factory`) is measured with
 ```bash
 .venv/bin/python -m pytest --cov=app --cov=admin --cov=supervisor --cov-report=term -q
 ```
+
+Typing (`docs/typing.svg`) is the share of annotated parameters and return
+annotations over the same packages, counted with stdlib `ast` (no type
+checker required). Both badges refresh together via
+`scripts/update_badges.sh` — run it before pushing a PR that changes tests
+or annotations.
 
 The Pipecat agent tests need `pipecat-ai` (installed in the agent image, not
 the gateway venv): they skip here and run with the agent image's interpreter
