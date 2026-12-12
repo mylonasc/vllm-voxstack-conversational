@@ -1,0 +1,117 @@
+---
+title: Model selection & custom engines
+sidebar_position: 4
+---
+
+# Model selection & custom engines
+
+The base Compose stack serves one fixed pair (Voxtral STT + Qwen3-TTS). The
+`factory/` module selects any STT/TTS/LLM combination, validates it, and emits
+the setup to run it — including the 7 custom harness engines, which run one
+container each and are reachable through the gateway `/engines/*` proxy.
+
+Flow: `factory list|ports|plan` (inspect, dry-run) → `factory up`
+(`compose.factory.yaml`) → `docker compose up` → probe → stop.
+The setup-time control plane is drawn in [Architecture](./architecture).
+
+## Inspect and validate (offline, always safe)
+
+```bash
+PYTHONPATH=. python -m factory list --role stt   # 12 STT entries
+PYTHONPATH=. python -m factory ports              # effective host ports + overrides
+PYTHONPATH=. python -m factory get <model-id>     # params, license, size, voices
+PYTHONPATH=. python -m factory plan --stt <id> --tts <id>   # validate + ordered actions
+PYTHONPATH=. python -m factory active             # merged live selection
+```
+
+`plan` is a dry run: it validates ids, roles and GPU conflicts, then prints
+the ordered actions (`stop_service → supervisor_load → start_service →
+wait_ready`) without touching anything.
+
+## Run a custom engine
+
+Build the repo Dockerfile (never the upstream base image directly — entrypoints
+and default models differ), tag the catalog name, run with factory-resolved
+args, wait for `ready`, probe, then stop it before anything else GPU-related:
+
+```bash
+docker build -f engines/<family>/Dockerfile -t voxstack-<family>:local .
+docker tag voxstack-<family>:local engines/<family>
+# run (ports, shared HF cache, hub env come from the factory descriptors),
+# then: curl http://127.0.0.1:<port>/ready  until {"status":"ready"}
+```
+
+Per-engine environment, ports and probes:
+
+| Family | Port | Device env (CPU run) | Probe |
+|---|---|---|---|
+| faster-whisper (STT) | `8019` | `WHISPER_DEVICE=cpu` | `POST :8019/v1/audio/transcriptions` (multipart WAV) |
+| pocket-tts (TTS) | `8016` | `POCKET_DEVICE=cpu` (+`HF_TOKEN`, gated) | `POST :8016/v1/audio/speech` `{"input","voice"}` |
+| granite-turboctc (STT) | `8007` | `GRANITE_DEVICE=cpu` + `GRANITE_DTYPE=float32` | `POST :8007/v1/audio/transcriptions` (multipart WAV) |
+| qwen3-asr (STT) | `8012` | `QWEN_ASR_DEVICE=cpu` + `QWEN_ASR_DTYPE=float32` | `POST :8012/v1/audio/transcriptions` (multipart WAV) |
+| nemotron-streaming (STT) | `8018` | `NEMOTRON_DEVICE=cpu` | `POST :8018/v1/audio/transcriptions` (multipart WAV) |
+| libra-tts (TTS) | `8005` | `LIBRA_BACKEND=onnx` + `LIBRA_THREADS=16` | `POST :8005/v1/audio/speech` + `"language": "en"` (required) |
+| cohere-transcribe (STT) | `8021` | exclusive vLLM swap-in (see below) | `POST :8021/v1/audio/transcriptions` with real WAV + full model id |
+
+Notes:
+
+- STT warmup requires a valid WAV; TTS warmup needs real text and, for
+  libra, an explicit `language`. Images that skip this fail `/ready`
+  permanently — enforced by `tests/test_engine_dockerfiles.py` and the
+  harness contract.
+- The Cohere adapter posts raw PCM but that server requires WAV — probe it
+  with a real WAV file until the adapter gains WAV framing.
+- Nemotron CPU output can truncate short clips; verify before trusting it.
+
+## Compose override workflow
+
+For repeatable setups, generate an override instead of hand-writing compose
+files:
+
+```bash
+PYTHONPATH=. python -m factory up --stt <id> --tts <id> --out compose.factory.yaml
+docker compose -f deploy/compose.yaml -f compose.factory.yaml up -d <service>
+```
+
+The override pins vLLM `MODEL`/`MODEL_FAMILY` env and adds custom services
+(image, ports, shared cache volume, GPU reservations). The admin dashboard
+previews the same plan without applying it at `POST /api/models/plan`.
+
+## One GPU: run engines sequentially
+
+The two vLLM residents hold ~60% + ~18% of a 24 GB card, so on-demand GPU
+engines (cohere swap-in, `cuda` backends) need the residents stopped first;
+CPU-first engines coexist with them. Qwen3-TTS 1.7B does not fit next to the
+STT resident at all — test it only with STT stopped.
+
+```bash
+docker compose -f deploy/compose.yaml --project-name voxstral-services stop  # free the GPU
+# ... run the exclusive engine, probe, stop + remove it ...
+docker compose -f deploy/compose.yaml --project-name voxstral-services start # restore
+```
+
+If the TTS engine wedges after failed loads (`phase: error`, OOM in the
+log), do a full `compose down` (not `stop`) and check `nvidia-smi` is back
+near baseline before retrying. A `timeout`-killed `docker run` client does
+*not* stop its container — always `docker rm -f` it.
+
+## Configuration
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `VOXSTACK_PORT_<FAMILY>` | unset (canonical `engines/ports.py`) | Remap one engine's host port, e.g. `VOXSTACK_PORT_GRANITE_TURBOCTC=8022` (host 8007 was taken on the reference box). Container ports never change |
+| `VOXSTACK_HF_CACHE` | `voxstack-hf-cache` | Shared Hugging Face weight cache for custom engines: a docker volume name or a host bind path, so re-runs never re-download |
+| `ENGINE_BASE_URLS` | unset (canonical localhost ports) | Gateway per-family override, e.g. `'{"granite-turboctc": "http://127.0.0.1:8022"}'` — required when an engine's host port is remapped |
+| `HF_TOKEN` | unset (also read from `~/.cache/huggingface/stored_tokens`) | Gated weights (cohere-transcribe, pocket-tts) + higher rate limits |
+
+Inspect the effective result with `python -m factory ports`.
+
+## End-to-end matrix
+
+`scripts/factory_e2e_matrix.py` runs the 6-combo matrix (every STT/TTS family
+at least once): plan-only by default, `--live --only <name>` for strictly
+sequential live probes (start → wait `/ready` → STT probe → TTS probe →
+stop). Full voice loops additionally need the C1 stack plus `OPENAI_API_KEY`.
+
+See [Architecture](./architecture) for the setup-time vs request-time
+diagrams, and [Setup](./setup) for the base stack.

@@ -92,3 +92,10 @@ docker compose -f deploy/compose.yaml logs -f vllm api admin
 `ADMIN_ALLOWED_MODELS` optionally restricts which Hugging Face ids the
 dashboard may load. Keep `ADMIN_BIND=127.0.0.1` unless the dashboard sits
 behind a trusted proxy/VPN, and set `ADMIN_API_KEY` if you expose it.
+
+## Beyond the base pair
+
+The base stack serves one fixed model pair. To run any other STT/TTS
+combination or the custom harness engines (one container each, GPU-safe
+sequencing, shared weight cache), see [Model selection &
+custom engines](./factory).
