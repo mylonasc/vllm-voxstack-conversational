@@ -263,7 +263,7 @@ def dump_compose_yaml(compose: dict) -> str:
                         emit(item, indent + 1)
                 else:
                     lines.append(f"{pad}- {_scalar(item)}")
-        else:
+        else:  # pragma: no cover - defensive; emit is only called with dict/list nodes
             lines.append(f"{pad}{_scalar(node)}")
 
     emit(compose if isinstance(compose, dict) else {}, 0)

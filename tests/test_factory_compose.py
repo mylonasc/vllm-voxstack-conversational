@@ -13,6 +13,7 @@ from factory.controller import Selection
 
 VOXTRAL_ID = "mistralai/Voxtral-Mini-4B-Realtime-2602"
 QWEN06_ID = "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
+VOXTRAL_TTS_ID = "mistralai/Voxtral-4B-TTS-2603"
 FASTER_WHISPER_ID = "Systran/faster-whisper-base"
 NEMOTRON_ID = "nvidia/nemotron-speech-streaming-en-0.6b"
 
@@ -172,3 +173,200 @@ def test_compose_config_accepts_generated_override(tmp_path) -> None:
     assert proc.returncode == 0, f"docker compose config failed:\n{proc.stderr[:2000]}"
     assert "faster-whisper" in proc.stdout
     assert "vllm-tts" in proc.stdout
+
+
+def test_norm_device_coercions() -> None:
+    from factory.compose import _norm_device
+
+    assert _norm_device(None) == "cpu"
+    assert _norm_device("") == "cpu"
+    assert _norm_device(123) == "cpu"
+    assert _norm_device("  CUDA  ") == "cuda"
+    assert _norm_device("cpu") == "cpu"
+
+
+def test_model_family_serving_fallback_and_bad_spec() -> None:
+    from types import SimpleNamespace
+
+    # Empty family falls back to the serving record (normalized).
+    assert (
+        model_family_for_supervisor(
+            SimpleNamespace(family="", serving=SimpleNamespace(family="voxtral"))
+        )
+        == "voxtral"
+    )
+    assert (
+        model_family_for_supervisor(
+            SimpleNamespace(family="", serving=SimpleNamespace(family="QWEN3-TTS"))
+        )
+        == "qwen3-tts"
+    )
+    assert (
+        model_family_for_supervisor(SimpleNamespace(family="", serving=None))
+        == "auto"
+    )
+    assert model_family_for_supervisor(SimpleNamespace(family="  Voxtral ")) == (
+        "voxtral"
+    )
+
+    class _Bad:
+        def __getattribute__(self, name):
+            raise RuntimeError("boom")
+
+    assert model_family_for_supervisor(_Bad()) == "auto"
+
+
+def test_unknown_ids_are_skipped() -> None:
+    sel = Selection(stt_id="no/such-model", tts_id="no/such-model")
+    assert build_override(sel) == {"services": {}}
+
+
+def test_catalog_failure_is_skipped(monkeypatch) -> None:
+    import factory.catalog as _cat
+
+    def boom(_id):
+        raise RuntimeError("catalog down")
+
+    monkeypatch.setattr(_cat, "get_model", boom)
+    assert build_override(Selection(stt_id="x", tts_id="y"))["services"] == {}
+
+
+def test_tts_vllm_runtime_uses_supervisor_family() -> None:
+    sel = Selection(stt_id=None, tts_id=VOXTRAL_TTS_ID)
+    override = build_override(sel)
+    assert (
+        override["services"]["vllm-tts"]["environment"]["MODEL_FAMILY"] == "voxtral"
+    )
+
+
+def test_duplicate_custom_family_second_slot_skipped() -> None:
+    sel = Selection(stt_id=FASTER_WHISPER_ID, tts_id=FASTER_WHISPER_ID)
+    override = build_override(sel)
+    assert list(override["services"]) == ["faster-whisper"]
+
+
+def test_empty_family_skipped(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    import factory.catalog as _cat
+
+    ghost = SimpleNamespace(
+        id="ghost/x", runtime="custom-harness", family="", serving=None
+    )
+    monkeypatch.setattr(_cat, "get_model", lambda _id: ghost)
+    assert build_override(Selection(stt_id="ghost/x"))["services"] == {}
+
+
+def test_serving_none_skipped(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    import factory.catalog as _cat
+
+    ghost = SimpleNamespace(
+        id="ghost/x", runtime="custom-harness", family="ghost", serving=None
+    )
+    monkeypatch.setattr(_cat, "get_model", lambda _id: ghost)
+    assert build_override(Selection(stt_id="ghost/x"))["services"] == {}
+
+
+def test_describe_family_exception_falls_back_to_serving(monkeypatch) -> None:
+    import factory.services.descriptor as _desc
+
+    def boom(fam):
+        raise RuntimeError("descriptor down")
+
+    monkeypatch.setattr(_desc, "describe_family", boom)
+    svc = build_override(Selection(stt_id=FASTER_WHISPER_ID))["services"][
+        "faster-whisper"
+    ]
+    assert svc["image"]
+    assert svc["ports"] == ["8019:8019"]
+
+
+def test_host_port_error_falls_back_to_registry_ports(monkeypatch) -> None:
+    import factory.ports as _ports
+
+    def boom(fam):
+        raise ValueError("bad override")
+
+    monkeypatch.setattr(_ports, "host_port", boom)
+    # Descriptor path falls back to desc.host_port.
+    svc = build_override(Selection(stt_id=FASTER_WHISPER_ID))["services"][
+        "faster-whisper"
+    ]
+    assert svc["ports"] == ["8019:8019"]
+    # Serving-fallback path falls back to serving.host_port.
+    import factory.services.descriptor as _desc
+
+    monkeypatch.setattr(_desc, "describe_family", lambda fam: None)
+    svc2 = build_override(Selection(stt_id=FASTER_WHISPER_ID))["services"][
+        "faster-whisper"
+    ]
+    assert svc2["ports"] == ["8019:8019"]
+
+
+def test_scalar_and_quote_branches() -> None:
+    from factory.compose import _quote_str, _scalar
+
+    assert _quote_str("") == '""'
+    assert _scalar(None) == "null"
+    assert _scalar(True) == "true"
+    assert _scalar(False) == "false"
+    assert _scalar(7) == "7"
+    assert _scalar(0.5) == "0.5"
+    assert _quote_str("trailing ") == '"trailing "'
+    assert _quote_str("line1\nline2") == '"line1\\nline2"'
+    # Backslash/quote escaping applies once quoting is triggered (here by ':').
+    assert _quote_str("a:b\\c\"d") == '"a:b\\\\c\\"d"'
+
+
+def test_dump_empty_and_nested_structures() -> None:
+    assert "k: {}" in dump_compose_yaml({"k": {}})
+    assert "k: []" in dump_compose_yaml({"k": []})
+    text = dump_compose_yaml({"items": [{"a": 1}, {}]})
+    assert "a: 1" in text
+    assert "- {}" in text
+    nested = dump_compose_yaml({"nested": [[1, 2], []]})
+    assert "- []" in nested
+    assert "- 1" in nested
+    # Non-dict input is guarded to {} (the scalar emit branch is defensive).
+    assert dump_compose_yaml([]) == "\n"
+
+
+def test_write_override_relative_path_uses_cwd_dir(monkeypatch, tmp_path) -> None:
+    """A bare filename (parent '.') skips mkdir and writes via the cwd."""
+    monkeypatch.chdir(tmp_path)
+    out = write_override(
+        "compose.factory.yaml", Selection(stt_id=FASTER_WHISPER_ID)
+    )
+    assert out == "compose.factory.yaml"
+    assert (tmp_path / "compose.factory.yaml").exists()
+
+
+def test_write_override_mkdir_fallback(monkeypatch, tmp_path) -> None:
+    from pathlib import Path as _Path
+
+    def boom(self, *args, **kwargs):
+        raise OSError("no mkdir")
+
+    monkeypatch.setattr(_Path, "mkdir", boom)
+    target = tmp_path / "compose.factory.yaml"
+    out = write_override(target, Selection(stt_id=FASTER_WHISPER_ID))
+    assert _Path(out).exists()
+    assert "faster-whisper" in target.read_text(encoding="utf-8")
+
+
+def test_write_override_failure_cleans_tmp(monkeypatch, tmp_path) -> None:
+    import os as _os
+
+    def boom(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(_os, "replace", boom)
+    import pytest
+
+    with pytest.raises(OSError, match="disk full"):
+        write_override(
+            tmp_path / "out.yaml", Selection(stt_id=FASTER_WHISPER_ID)
+        )
+    assert list(tmp_path.glob(".compose-*.tmp")) == []
