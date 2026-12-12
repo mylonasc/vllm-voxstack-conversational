@@ -214,3 +214,121 @@ def test_ports_single_family(capsys) -> None:
     assert "faster-whisper" in out
     assert "8019" in out
     assert main(["ports", "--family", "no-such"]) == 2
+
+
+def test_plan_apply_uses_fake_backend(capsys) -> None:
+    """Covers _cmd_plan --apply (FakeBackend) + the applied-results print."""
+    rc = main(["plan", "--stt", FASTER_WHISPER_ID, "--tts", QWEN06_ID, "--apply"])
+    out = capsys.readouterr().out
+    assert rc == 0, out
+    assert "FakeBackend" in out
+
+
+def test_plan_empty_selection_prints_no_actions(capsys) -> None:
+    """Covers the empty-actions branch (no actions, not an error)."""
+    import argparse
+
+    from factory.cli import _cmd_plan
+
+    args = argparse.Namespace(
+        stt=None, tts=None, llm=None,
+        stt_device="cpu", tts_device="cpu",
+        apply=False, dry_run=True,
+    )
+    assert _cmd_plan(args) == 0
+    assert "no actions" in capsys.readouterr().out
+
+
+def test_services_logs_unknown_family_returns_two(capsys) -> None:
+    assert main(["services", "logs", "no-such-family"]) == 2
+    assert "unknown family" in capsys.readouterr().err
+
+
+def test_services_unknown_subcommand_returns_two(capsys) -> None:
+    import argparse
+
+    from factory.cli import _cmd_services
+
+    args = argparse.Namespace(services_command="bogus", family="x", tail=100)
+    assert _cmd_services(args) == 2
+    assert "unknown services command" in capsys.readouterr().err
+
+
+def test_ports_all_families(capsys) -> None:
+    assert main(["ports"]) == 0
+    out = capsys.readouterr().out
+    assert "faster-whisper" in out
+    assert "host=" in out
+
+
+def test_up_blank_ids_mean_empty_selection(tmp_path, capsys) -> None:
+    """Whitespace-only --stt/--tts strings normalize to None (empty override)."""
+    target = tmp_path / "compose.factory.yaml"
+    rc = main(["up", "--stt", "   ", "--tts", "  ", "--out", str(target)])
+    assert rc == 0
+    assert "services:" in target.read_text(encoding="utf-8")
+    capsys.readouterr()
+
+
+def test_up_empty_string_ids_mean_empty_selection(tmp_path, capsys) -> None:
+    """Empty-string ids are falsy and also normalize to None."""
+    import argparse
+
+    from factory.cli import _cmd_up
+
+    target = tmp_path / "compose.factory.yaml"
+    args = argparse.Namespace(
+        stt="", tts="", llm="gpt-4o",
+        stt_device="cpu", tts_device="cpu",
+        out=str(target), dry_run=False,
+    )
+    assert _cmd_up(args) == 0
+    assert "services:" in target.read_text(encoding="utf-8")
+
+
+def test_up_build_failure_returns_two(monkeypatch, capsys) -> None:
+    import factory.cli as _cli
+
+    def boom(sel):
+        raise RuntimeError("synthetic build failure")
+
+    monkeypatch.setattr(_cli, "build_override", boom, raising=False)
+    # _cmd_up imports build_override from factory.compose, so patch there too.
+    import factory.compose as _compose
+
+    monkeypatch.setattr(_compose, "build_override", boom)
+    assert main(["up", "--stt", FASTER_WHISPER_ID, "--dry-run"]) == 2
+    assert "synthetic build failure" in capsys.readouterr().err
+
+
+def test_main_parse_systemexit_none_returns_zero(monkeypatch) -> None:
+    import factory.cli as _cli
+
+    class P:
+        def parse_args(self, argv=None):
+            raise SystemExit(None)
+
+    monkeypatch.setattr(_cli, "_build_parser", lambda: P())
+    assert main(["list"]) == 0
+
+
+def test_main_parse_error_returns_two(monkeypatch, capsys) -> None:
+    import factory.cli as _cli
+
+    def boom():
+        raise RuntimeError("synthetic parse failure")
+
+    monkeypatch.setattr(_cli, "_build_parser", boom)
+    assert main(["list"]) == 2
+    assert "synthetic parse failure" in capsys.readouterr().err
+
+
+def test_main_outer_exception_returns_two(monkeypatch, capsys) -> None:
+    import factory.cli as _cli
+
+    def boom(args):
+        raise RuntimeError("synthetic dispatch failure")
+
+    monkeypatch.setattr(_cli, "_cmd_list", boom)
+    assert main(["list"]) == 2
+    assert "synthetic dispatch failure" in capsys.readouterr().err

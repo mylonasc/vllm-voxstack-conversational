@@ -220,7 +220,7 @@ def _cmd_ports(args: argparse.Namespace) -> int:
     else:
         pairs = [(d.family, d) for d in list_services()]
     for fam, desc in pairs:
-        if desc is None:
+        if desc is None:  # pragma: no cover - defensive; list_services never yields None
             continue
         canon = _ports.canonical_host_port(fam)
         overridden = (
@@ -302,8 +302,8 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_ports(args)
         if args.command == "up":
             return _cmd_up(args)
-        print(f"error: unknown command {args.command!r}", file=sys.stderr)
-        return 2
+        print(f"error: unknown command {args.command!r}", file=sys.stderr)  # pragma: no cover - defensive; argparse restricts choices
+        return 2  # pragma: no cover - defensive; argparse restricts choices
     except Exception as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
