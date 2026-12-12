@@ -11,6 +11,10 @@
   `capability.json`); shared serving layer: `engines/harness/`.
 - Tests: `python -m pytest tests/` (repo `.venv` lacks pipecat; use an env that
   has it). Lint touched paths: `uvx ruff check <paths>`.
+- Badges before PR merge: committed badge files go stale (CI never rewrites
+  them). Run `scripts/update_badges.sh` before committing/pushing a PR that
+  changes measured coverage, and commit the regenerated files with the PR
+  (`--check` verifies without writing).
 - Prefer editing existing files over creating new ones. Docs-only changes need
   no container builds and no model loads.
 

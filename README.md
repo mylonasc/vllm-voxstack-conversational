@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="https://github.com/mylonasc/vllm-voxstack-conversational/actions/workflows/ci.yml"><img src="https://github.com/mylonasc/vllm-voxstack-conversational/actions/workflows/ci.yml/badge.svg" alt="CI"/></a>
-  <a href="docs/coverage.svg"><img src="docs/coverage.svg" alt="coverage: 68%"/></a>
+  <a href="docs/coverage.svg"><img src="docs/coverage.svg" alt="coverage: 86%"/></a>
 </p>
 
 <p align="center">
@@ -809,7 +809,7 @@ uv pip install --python .venv/bin/python -r requirements-dev.txt
 .venv/bin/python -m compileall -q app admin agent supervisor factory tests examples/python scripts
 ```
 
-Coverage (gateway stack: `app`, `admin`, `supervisor`) is measured with
+Coverage (`app`, `admin`, `supervisor`, `factory`) is measured with
 `pytest-cov`, also run in CI (`.github/workflows/ci.yml`). The badge in
 `docs/coverage.svg` is generated from a real run — refresh it with:
 
