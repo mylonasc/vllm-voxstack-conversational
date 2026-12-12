@@ -99,6 +99,7 @@ The admin service has its own surface:
 | `GET` | `/api/status` | Supervisor phase/model/GPU + vLLM models and metrics |
 | `GET` | `/api/logs` | Tail of a `vllm serve` log (`?engine=tts` for TTS) |
 | `GET` | `/api/catalog` | Curated multi-model catalog (Voxtral + Qwen3-TTS) |
+| `POST` | `/api/models/plan` | Dry-run preview of a load payload via the factory bridge (validates + returns ordered actions, changes nothing) |
 | `POST` | `/api/models/load` | Stop the current model and start another (`"engine":"tts"` targets TTS) |
 | `POST` | `/api/models/unload` | Stop an engine and free the GPU (`{"engine":"tts"}` for TTS) |
 | `POST` | `/api/models/restart` | Restart an engine (`{"engine":"tts"}` for TTS) |
@@ -404,6 +405,14 @@ These are read by `deploy/compose.yaml`; they are not gateway settings.
 Inside Compose, `VLLM_BASE_URL` is fixed to `http://vllm:8000` so the gateway
 reaches the vLLM service. Set it to `http://127.0.0.1:8000` only when running the
 gateway directly on the host.
+
+### Factory (model selection + custom engines)
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `VOXSTACK_PORT_<FAMILY>` | unset (canonical `engines/ports.py`) | Remap one engine's host port, e.g. `VOXSTACK_PORT_GRANITE_TURBOCTC=8022`. Container ports never change. Families: `faster-whisper`, `pocket-tts`, `granite-turboctc`, `qwen3-asr`, `nemotron-streaming`, `libra-tts`, `cohere-transcribe`, `voxtral`, `qwen3-tts` |
+| `VOXSTACK_HF_CACHE` | `voxstack-hf-cache` | Shared Hugging Face weight cache for custom engines: a docker volume name or a host bind path |
+| `ENGINE_BASE_URLS` | unset (canonical localhost ports) | Gateway per-family override, e.g. `'{"granite-turboctc": "http://127.0.0.1:8022"}'` — required when an engine's host port is remapped |
 
 ### Admin service
 
@@ -766,6 +775,51 @@ python examples/python/file_transcribe.py recording.mp3 \
 
 Use `--raw` for headerless 16 kHz PCM16 input.
 
+## Selecting models and running custom engines (factory)
+
+The base Compose stack serves one fixed pair (Voxtral STT + Qwen3-TTS). The
+`factory/` module selects any STT/TTS/LLM combination, validates it, and
+emits the setup to run it — including the 7 custom harness engines
+(faster-whisper, pocket-tts, granite-turboctc, qwen3-asr,
+nemotron-streaming, libra-tts, cohere-transcribe), which run one container
+each and are reachable through the gateway `/engines/*` proxy:
+
+```bash
+PYTHONPATH=. python -m factory list --role stt   # 12 STT entries
+PYTHONPATH=. python -m factory ports              # effective host ports
+PYTHONPATH=. python -m factory plan --stt <id> --tts <id>   # dry-run
+PYTHONPATH=. python -m factory up --stt <id> --tts <id> --out compose.factory.yaml
+docker compose -f deploy/compose.yaml -f compose.factory.yaml up -d <service>
+```
+
+Custom engines are plain Docker images (`engines/<family>/Dockerfile` +
+`server.py` + `capability.json`, canonical ports in `engines/ports.py`).
+The factory resolves each family to `docker run` args (correct `-p`
+mapping, shared HF weight cache, hub env) or to compose override services.
+Run them **strictly sequentially** on a single GPU — the two vLLM residents
+hold ~60% + ~18% of VRAM, so on-demand GPU engines (cohere swap-in, cuda
+backends) need the residents stopped first. CPU-first engines
+(faster-whisper, pocket-tts, granite/qwen3-asr/nemotron on CPU, libra-onnx)
+coexist with the residents.
+
+Two top-level knobs keep this robust (see `deploy/.env.example`):
+
+- host-port conflicts: `VOXSTACK_PORT_<FAMILY>=<port>` remaps the host side
+  only (container ports never change); pair with the gateway's
+  `ENGINE_BASE_URLS='{"<family>": "http://127.0.0.1:<port>"}'` so the
+  `/engines/*` proxy follows the remap. Discovered via
+  `python -m factory ports`.
+- weight downloads: `VOXSTACK_HF_CACHE` (default: named volume
+  `voxstack-hf-cache`) is mounted into every custom engine, so re-runs never
+  re-download. Gated repos (cohere, pocket) need `HF_TOKEN`.
+
+`scripts/factory_e2e_matrix.py` runs the 6-combo end-to-end matrix
+(plan-only by default, `--live --only <name>` for sequential live probes).
+Setup-time vs request-time structure is drawn in
+`docs/architecture-factory.svg` and `docs/architecture-runtime.svg`;
+measured footprints, cold starts and caveats live in
+`E2E_SETUP_FINDINGS.md`.
+
 ## Testing and linting
 
 The test suite runs against a fake vLLM WebSocket server; no GPU or model is
@@ -775,8 +829,8 @@ needed.
 uv venv .venv
 uv pip install --python .venv/bin/python -r requirements-dev.txt
 .venv/bin/python -m pytest
-.venv/bin/ruff check app admin agent supervisor tests examples/python
-.venv/bin/python -m compileall -q app admin agent supervisor tests examples/python
+.venv/bin/ruff check app admin agent supervisor factory tests examples/python scripts
+.venv/bin/python -m compileall -q app admin agent supervisor factory tests examples/python scripts
 ```
 
 Coverage (gateway stack: `app`, `admin`, `supervisor`) is measured with
@@ -999,11 +1053,29 @@ admin/               admin dashboard service (separate container)
   catalog.py         curated multi-model catalog (Voxtral + Qwen3-TTS)
   config.py          admin settings
   static/            vanilla HTML/CSS/JS dashboard
+agent/               Pipecat voice-agent service (port 8103)
+  pipeline.py        per-connection STT → LLM → TTS pipeline
+  services.py        gateway-backed STT/TTS Pipecat services
+  config.py          agent settings (models, voices, prompt)
+factory/             model selection + service orchestration (stdlib-only)
+  catalog.py         unified registry (all STT/TTS families + metadata)
+  controller.py      Selection validate → plan → apply
+  runtimes.py        vLLM/vLLM-Omni drivers (supervisor-backed)
+  services/          descriptors, docker manager, GPU arbiter, state
+  compose.py         compose.factory.yaml generator
+  admin_bridge.py    POST /api/models/plan backend
+  cli.py             python -m factory list|ports|plan|up|services|active
+  ports.py           canonical ports + VOXSTACK_PORT_* overrides
+  cache.py           shared HF cache (VOXSTACK_HF_CACHE)
 supervisor/          stdlib-only process supervisor (inside the vLLM container)
   supervisor.py      owns `vllm serve`, control API on port 8001
+engines/             custom engine images (Dockerfile + server + capability.json)
+  ports.py           single source of truth for every port
+  harness/           shared FastAPI serving layer for custom engines
 tests/               fake-vLLM, fake-supervisor integration tests
 examples/python/     microphone and file clients
 examples/browser/    standalone browser demos (STT, TTS, voice agent)
+scripts/             serve-demos.sh + factory_e2e_matrix.py (sequential e2e)
 deploy/              serving setup (run `docker compose -f deploy/compose.yaml up`)
   compose.yaml       vLLM + vLLM-TTS + API + admin stack
   Dockerfile         API image (includes ffmpeg)
@@ -1014,6 +1086,10 @@ deploy/              serving setup (run `docker compose -f deploy/compose.yaml u
   .env.example       copy to `.env` at the repo root to configure the stack
 spikes/              time-boxed experiments (question, harness, results); never
                      imported by serving code — see spikes/README.md
+docs/                architecture.svg (stack) + architecture-engines.svg (engines)
+                     + architecture-factory.svg (setup-time) + architecture-runtime.svg (voice loop)
+E2E_SETUP_FINDINGS.md  measured footprints, cold starts, setup caveats
+.opencode/skills/voxstack-e2e/  setup + debug skill (workflows, playbook)
 ```
 
 The `speech_transcription` entry in this directory is a symlink to the original
