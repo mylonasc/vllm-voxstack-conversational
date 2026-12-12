@@ -9,6 +9,7 @@ override, so no GPU or model is needed.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import socket
@@ -111,10 +112,8 @@ def test_load_reaches_ready_and_unload_frees(
         assert mgr.proc is None
         assert mgr.pid is None
     finally:
-        try:
+        with contextlib.suppress(Exception):
             mgr.unload()
-        except Exception:
-            pass
 
 
 def test_restart_starts_new_process(
@@ -131,10 +130,8 @@ def test_restart_starts_new_process(
         )
         assert mgr.status()["model"] == "org/test-model"
     finally:
-        try:
+        with contextlib.suppress(Exception):
             mgr.unload()
-        except Exception:
-            pass
 
 
 def test_second_load_replaces_first(
@@ -151,10 +148,8 @@ def test_second_load_replaces_first(
         )
         assert mgr.pid != first_pid
     finally:
-        try:
+        with contextlib.suppress(Exception):
             mgr.unload()
-        except Exception:
-            pass
 
 
 def test_state_restore_and_invalid_state_ignored(
@@ -167,10 +162,8 @@ def test_state_restore_and_invalid_state_ignored(
         mgr.load({"model": "org/restore-me"})
         assert _wait_until(lambda: mgr.phase == "ready")
     finally:
-        try:
+        with contextlib.suppress(Exception):
             mgr.unload()
-        except Exception:
-            pass
     # A fresh manager with the same state file restores the model.
     mgr2 = VLLMManager()
     restored = mgr2._read_state()
@@ -205,10 +198,8 @@ def test_terminate_escalates_past_sigterm_ignorer(
             "SIGKILL fallback did not kill the TERM-ignoring process"
         )
     finally:
-        try:
+        with contextlib.suppress(Exception):
             proc.kill()
-        except Exception:
-            pass
 
 
 def test_load_failure_sets_error_phase(

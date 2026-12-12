@@ -77,9 +77,8 @@ def test_no_raw_dummy_warm_without_wav_wrapper() -> None:
             continue
         if '_silent_wav()' in text:
             continue  # valid-WAV path, covered functionally above
-        if 'b"\\x00' in text or "b'\\x00" in text:
-            if "_as_wav" not in text:
-                offenders.append(server.parent.name)
+        if ('b"\\x00' in text or "b'\\x00" in text) and "_as_wav" not in text:
+            offenders.append(server.parent.name)
     assert not offenders, (
         f"raw-dummy warm without WAV wrapper (would warm-fail): {offenders}"
     )

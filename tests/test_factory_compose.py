@@ -153,6 +153,7 @@ def test_compose_config_accepts_generated_override(tmp_path) -> None:
     """
     import shutil
     import subprocess
+    from pathlib import Path as _Path
 
     if shutil.which("docker") is None:
         import pytest
@@ -161,7 +162,7 @@ def test_compose_config_accepts_generated_override(tmp_path) -> None:
     sel = Selection(stt_id=FASTER_WHISPER_ID, tts_id=QWEN06_ID)
     target = tmp_path / "compose.factory.yaml"
     write_override(target, sel)
-    base = str((__import__("pathlib").Path(__file__).resolve().parent.parent / "deploy" / "compose.yaml"))
+    base = str(_Path(__file__).resolve().parent.parent / "deploy" / "compose.yaml")
     proc = subprocess.run(
         ["docker", "compose", "-f", base, "-f", str(target), "config"],
         capture_output=True,
