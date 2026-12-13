@@ -7,6 +7,8 @@ title: Factory CLI reference
 `python -m factory` inspects the model catalog, validates selections and
 emits Compose overrides — all offline (no docker, no models, no GPU).
 `services` prints static descriptors and `plan` is pure validate + plan.
+Tabular output aligns columns; long values truncate with `…` (middle for
+model ids, end for prose) — full values are one `get`/`status` away.
 
 Exit codes: **0** success, **2** usage or validation failure (`main` never
 raises; errors go to stderr).
