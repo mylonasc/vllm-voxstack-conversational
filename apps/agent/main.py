@@ -142,7 +142,7 @@ def create_app(settings: AgentSettings | None = None) -> FastAPI:
         fixed = fixed_endpoints(settings)
         try:
             rows = [] if all(fixed.values()) else await fetch_inventory(settings, request.app.state.http_client)
-        except RuntimeError as exc:
+        except RuntimeError:
             logger.exception("Failed to fetch speech inventory")
             return JSONResponse(status_code=503, content={"detail": "Service temporarily unavailable"})
         options = speech_options(settings, rows)
