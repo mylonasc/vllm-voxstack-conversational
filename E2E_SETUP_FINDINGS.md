@@ -21,3 +21,19 @@
   `start_service` action with no supervisor running.
 - The two opt-in Docker tests passed; their containers and temporary image
   tags were removed. No speech engine, LLM call, or GPU was used.
+
+## CPU speech-stack acceptance (#66)
+
+- The factory-generated CPU stack started Qwen3-ASR 1.7B and Libra-TTS with
+  both residents absent. Gateway readiness and exact model identities passed;
+  the public speech routes transcribed the greeting and returned a decodable,
+  non-silent WAV.
+- The pinned Pipecat `OpenAIResponsesLLMService` uses WebSocket transport.
+  Setting `OPENAI_BASE_URL` alone does not redirect it to an HTTP/SSE stub.
+  The acceptance runner points only the test instance's WebSocket at its
+  loopback stub, without changing the production LLM integration.
+- With that stub, the real Pipecat turn passed: audio sent over the agent
+  WebSocket reached the local LLM as the expected transcript, and the agent
+  returned non-silent PCM synthesized by Libra. The cached-weight run passed
+  in 33 seconds. Test containers, network, and temporary images were removed;
+  the shared weight cache was preserved and no GPU engines were started.

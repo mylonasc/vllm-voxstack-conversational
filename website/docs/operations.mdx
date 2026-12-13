@@ -101,3 +101,19 @@ no source mounts, no published ports, and no external network. It checks
 both `/health` endpoints and a custom-model plan preview in admin. No
 speech models or GPU workloads are started. Containers and temporary image
 tags are removed after each test.
+
+## CPU speech-stack acceptance
+
+```bash
+CPU_PAIR_E2E=1 python -m pytest tests/test_custom_cpu_e2e.py -q
+```
+
+This longer smoke runs Qwen3-ASR 1.7B and Libra-TTS on CPU in a disposable
+Compose project with no resident GPU engines. It checks live engine identities,
+transcribes a WAV and synthesizes a WAV through the gateway, then sends the
+same clip over the agent WebSocket and verifies PCM output from a Pipecat
+turn. The test points the existing OpenAI Responses WebSocket client at a
+loopback stub; no external LLM key is needed.
+Use `VOXSTACK_E2E_OFFLINE=1` to load model weights from the configured
+`VOXSTACK_HF_CACHE` without downloading. Builds still need their base images
+and dependencies if they are not cached.
