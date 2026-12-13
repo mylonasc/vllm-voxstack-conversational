@@ -34,6 +34,7 @@ PORTS: dict[str, dict[str, int | None]] = {
     "nemotron-streaming": {"host": 8018, "container": 8018},
     "libra-tts": {"host": 8005, "container": 8005},
     "cohere-transcribe": {"host": 8021, "container": 8000},
+    "kyutai-stt": {"host": 8022, "container": 8022},
 }
 
 # Gateway-routable engine families (subset of PORTS keys) for /engines/*.
@@ -45,6 +46,7 @@ ENGINE_FAMILIES: tuple[str, ...] = (
     "nemotron-streaming",
     "libra-tts",
     "cohere-transcribe",
+    "kyutai-stt",
 )
 
 

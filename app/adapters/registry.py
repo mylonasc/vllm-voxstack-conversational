@@ -15,6 +15,7 @@ from typing import Any
 from app.adapters.base import BackendError, BackendInfo, CapabilityRecord
 from app.adapters.cohere import CohereTranscribeBackend
 from app.adapters.granite import GraniteCTCSTT
+from app.adapters.kyutai import KyutaiSTT
 from app.adapters.libra import LibraTTSAdapter
 from app.adapters.nemotron import NemotronStreamingSTT
 from app.adapters.openai_audio import OpenAISpeechTTS, OpenAITranscriptionsSTT
@@ -34,6 +35,7 @@ STT_BACKENDS: dict[str, type[STTBackend]] = {
     "qwen3-asr": Qwen3ASRSTT,
     "nemotron-streaming": NemotronStreamingSTT,
     "faster-whisper": FasterWhisperSTT,
+    "kyutai-stt": KyutaiSTT,
 }
 
 TTS_BACKENDS: dict[str, type[TTSBackend]] = {
@@ -129,6 +131,8 @@ def infer_stt_backend(model: str, base_url: str, **kwargs: Any) -> STTBackend:
         return CohereTranscribeBackend(base_url, model, **kwargs)
     if "nemotron" in low:
         return NemotronStreamingSTT(base_url, model, **kwargs)
+    if "kyutai" in low or "delayed-stream" in low:
+        return KyutaiSTT(base_url, model, **kwargs)
     if "granite" in low or "turboctc" in low:
         return GraniteCTCSTT(base_url, model, **kwargs)
     if "qwen" in low and "asr" in low:
