@@ -45,3 +45,14 @@
   closed with 1008 before a pipeline was started; a valid session completed
   a real Pipecat turn. Chromium coverage with a mocked gateway verified
   selection changes and the exact WebSocket query.
+
+## Owned CPU Compose switch (#69)
+
+- An isolated project started Qwen3-ASR 1.7B and Libra-TTS, then switched
+  to Libra alone. Both transitions passed gateway readiness and exact-model
+  verification. Qwen's old container was removed only after the replacement
+  inventory passed. The opt-in Docker regression completed in 34 seconds.
+- The switch rejects resident and GPU-attached containers. No GPU or other
+  project was touched; the test resources were removed and the existing
+  shared weight cache was kept. GPU transition automation remains unverified
+  and is not enabled by this command.

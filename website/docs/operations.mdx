@@ -117,3 +117,9 @@ loopback stub; no external LLM key is needed.
 Use `VOXSTACK_E2E_OFFLINE=1` to load model weights from the configured
 `VOXSTACK_HF_CACHE` without downloading. Builds still need their base images
 and dependencies if they are not cached.
+
+To verify the owned CPU switch separately, run
+`CPU_PAIR_E2E=1 python -m pytest tests/test_factory_switch.py -m docker -q`.
+Set `HF_HUB_OFFLINE=1 VOXSTACK_HF_CACHE=voxstack-hf-cache` to reuse that
+existing Docker volume offline. This test switches a temporary project
+from Qwen3-ASR + Libra to Libra alone and removes the test resources.

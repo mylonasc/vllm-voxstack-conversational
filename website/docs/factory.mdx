@@ -108,6 +108,37 @@ model and readiness settings as Compose. For a variant such as Qwen3-ASR
 0.6B, pass its catalog `model_id` to the runner; the live matrix does this
 and verifies the served model before probing.
 
+## Switch an owned CPU project
+
+The local Linux CLI starts only the gateway and the selected CPU custom engines.
+Use an unused Compose project name. The command previews the selection unless
+you pass `--apply`; it does not adopt existing manually managed containers.
+
+```bash
+python -m factory.switch --project speech-lab --api-port 8110 \
+  --stt Qwen/Qwen3-ASR-1.7B-hf --tts Ekam/Libra-TTS
+python -m factory.switch --project speech-lab --api-port 8110 \
+  --stt Qwen/Qwen3-ASR-1.7B-hf --tts Ekam/Libra-TTS --apply
+# Switch the same owned project to TTS only:
+python -m factory.switch --project speech-lab --api-port 8110 \
+  --tts Ekam/Libra-TTS --apply
+```
+
+The switch checks project ownership and the local gateway port, builds before
+stopping old containers, then verifies gateway readiness and exact reported
+models. It stops only inspected containers bearing the project and owner labels.
+Expect a brief outage. If the switch fails after the stop, inspect the candidate
+Compose logs and rerun `--apply` with the previous model IDs and port from
+`~/.local/state/voxstack/switch/<project>/last-good.json`. Recovery is manual;
+there is no automatic rollback. Keep the state directory and do not manage the
+same project concurrently through another tool.
+
+The gateway is exposed on loopback only (`--api-port 0` allocates a free port).
+Custom engine ports are not published. Shell environment is used instead of
+loading an ambient `.env`. To reuse an existing named weight cache, set
+`VOXSTACK_HF_CACHE` to that volume; the switch treats explicitly named volumes
+as external. GPU, admin, and agent lifecycle are not supported by this command.
+
 ## One GPU: run engines sequentially
 
 The two vLLM residents hold ~60% + ~18% of a 24 GB card, so on-demand GPU
