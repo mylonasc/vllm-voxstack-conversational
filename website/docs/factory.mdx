@@ -74,8 +74,19 @@ docker compose -f deploy/compose.yaml -f compose.factory.yaml up -d <service>
 ```
 
 The override pins vLLM `MODEL`/`MODEL_FAMILY` env and adds custom services
-(image, ports, shared cache volume, GPU reservations). The admin dashboard
-previews the same plan without applying it at `POST /api/models/plan`.
+(image, ports, shared cache volume, GPU reservations). Device selection
+(`--stt-device/--tts-device`) maps to engine env (`QWEN_ASR_DEVICE/DYPE`,
+`GRANITE_DEVICE/DTYPE`, `LIBRA_BACKEND`, `WHISPER_*`, `NEMOTRON_DEVICE`)
+plus the selected model id (`QWEN_ASR_MODEL_ID`) so CPU runs never inherit
+CUDA defaults. The override also wires `api` via `ENGINE_BASE_URLS`
+(compose-DNS URLs like `http://qwen3-asr:8012`) and replaces `depends_on`
+via `!override` so a custom-only stack does not pull the GPU residents.
+The admin dashboard previews the same plan without applying it at
+`POST /api/models/plan`.
+
+Cohere-transcribe needs `--stt-device cuda` (dedicated vLLM image, no CPU
+mode); all other exclusive-GPU families accept `cpu` (CPU env + no GPU
+reservation) or `cuda` (GPU reservation, conflicts with residents).
 
 ## One GPU: run engines sequentially
 

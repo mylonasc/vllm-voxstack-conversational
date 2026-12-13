@@ -28,5 +28,5 @@ COPY apps/supervisor /opt/vllm-supervisor
 
 # Override the base image's ["vllm", "serve"] entrypoint.  The supervisor starts
 # vLLM itself with arguments taken from environment variables and its REST API.
-ENTRYPOINT ["python3", "-u", "/opt/vllm-supervisor/supervisor.py"]
+ENTRYPOINT ["python3", "-u", "/opt/vllm-supervisor/vllm_supervisor.py"]
 CMD []

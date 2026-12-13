@@ -251,6 +251,11 @@ services:
       STT_MODEL: ${AGENT_STT_MODEL:-}
       STT_LANGUAGE: ${AGENT_STT_LANGUAGE:-}
       STT_TIMEOUT: ${AGENT_STT_TIMEOUT:-120}
+      # Full endpoint overrides for factory-planned custom backends (e.g.
+      # http://api:8100/engines/faster-whisper/v1/audio/transcriptions).
+      # Empty keeps the resident gateway paths.
+      STT_URL: ${AGENT_STT_URL:-}
+      TTS_URL: ${AGENT_TTS_URL:-}
       TTS_MODEL: ${AGENT_TTS_MODEL:-}
       TTS_VOICE: ${AGENT_TTS_VOICE:-ryan}
       # Comma-separated catalog shown in the agent UI dropdown. Names must be

@@ -127,7 +127,14 @@ def docker_run_args(
     args = ["docker", "run", "--rm", "--name", f"{name_prefix}{desc.family}"]
     if desc.host_port is not None and desc.container_port is not None:
         args += ["-p", f"{desc.host_port}:{desc.container_port}"]
-    if device == "cuda" and desc.gpu_class in ("resident", "exclusive-gpu"):
+    try:
+        from .gpu import EXCLUSIVE_GPU as _EXCLUSIVE_GPU
+    except Exception:
+        _EXCLUSIVE_GPU = frozenset()
+    if device == "cuda" and (
+        desc.gpu_class in ("resident", "exclusive-gpu")
+        or desc.family in _EXCLUSIVE_GPU
+    ):
         args += ["--gpus", "all"]
     args += _cache.cache_mount_args(hf_cache or _cache.cache_source())
     merged: dict[str, str] = dict(desc.env_defaults or {})

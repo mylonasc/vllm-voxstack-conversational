@@ -573,3 +573,71 @@ def test_plan_requires_admin_key_when_configured(upstream) -> None:
             headers={"X-Admin-Key": "sekret"},
         )
         assert ok.status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# P0 guard: custom-harness ids must never reach a vLLM supervisor
+# ---------------------------------------------------------------------------
+def test_load_blocks_custom_harness_without_supervisor_call(upstream) -> None:
+    state, url = upstream
+    with TestClient(create_app(make_admin(url))) as client:
+        response = client.post(
+            "/api/models/load",
+            json={"model": "Systran/faster-whisper-base"},
+        )
+    assert response.status_code == 400
+    assert "custom-harness" in response.json()["detail"]
+    assert "factory" in response.json()["detail"]
+    assert state.loads == [], "blocked load must not touch the supervisor"
+    assert ("POST", "/load") not in state.calls
+
+
+def test_load_blocks_custom_harness_tts_slot(upstream) -> None:
+    state, url = upstream
+    with TestClient(create_app(make_admin(url))) as client:
+        response = client.post(
+            "/api/models/load",
+            json={"model": "Ekam/Libra-TTS", "engine": "tts"},
+        )
+    assert response.status_code == 400
+    assert state.loads == []
+
+
+def test_load_rejects_unknown_engine_param(upstream) -> None:
+    state, url = upstream
+    with TestClient(create_app(make_admin(url))) as client:
+        response = client.post(
+            "/api/models/load",
+            json={"model": "mistralai/Voxtral-Mini-4B-Realtime-2602", "engine": "bogus"},
+        )
+    assert response.status_code == 400
+    assert "unknown engine" in response.json()["detail"]
+    assert state.loads == []
+
+
+def test_load_rejects_role_mismatch(upstream) -> None:
+    state, url = upstream
+    with TestClient(create_app(make_admin(url))) as client:
+        # TTS model into the STT slot.
+        response = client.post(
+            "/api/models/load",
+            json={"model": "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"},
+        )
+    assert response.status_code == 422
+    assert state.loads == []
+
+
+def test_load_accepts_underscore_tts_alias(upstream) -> None:
+    state, url = upstream
+    with TestClient(create_app(make_admin(url))) as client:
+        response = client.post(
+            "/api/models/load",
+            json={
+                "model": "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice",
+                "engine": "qwen3_tts",
+            },
+        )
+    assert response.status_code == 202
+    assert state.loads == [
+        {"model": "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"}
+    ]

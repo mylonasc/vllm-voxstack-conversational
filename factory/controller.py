@@ -170,6 +170,24 @@ def validate(sel: Selection) -> list[dict]:
             if is_resident or (is_exclusive and norm == "cuda"):
                 gpu_users[fam] = "cuda"
 
+        # Device support: cohere-transcribe is a dedicated vLLM image and
+        # needs the GPU; a CPU request would silently produce a broken
+        # deployment (no --gpus, vLLM OOM/fail). Reject up front.
+        for spec, device in slot_specs:
+            fam = _family_of(spec)
+            if fam == "cohere-transcribe" and _norm_device(device) != "cuda":
+                errors.append(
+                    {
+                        "code": "unsupported_capability",
+                        "message": (
+                            "cohere-transcribe needs device 'cuda' (dedicated "
+                            "vLLM image); retry with --stt-device cuda after "
+                            "stopping the resident vLLM pair, or pick a "
+                            "CPU-first STT engine."
+                        ),
+                    }
+                )
+
         arb = GpuArbiter()
         seen: set[str] = set()
         for spec, device in slot_specs:

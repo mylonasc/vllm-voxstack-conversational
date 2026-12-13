@@ -309,19 +309,42 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # ------------------------------------------------------------------
     @app.get("/engines", dependencies=[Depends(require_api_key)])
     async def list_engines() -> dict[str, object]:
-        from app.config import ENGINE_FAMILIES
+        from app.config import CUSTOM_ENGINE_ROLES, ENGINE_FAMILIES
 
-        return {
-            "object": "list",
-            "data": [
+        data: list[dict[str, object]] = [
+            {
+                "id": family,
+                "object": "engine",
+                "url": settings.engine_base_url(family),
+                "role": CUSTOM_ENGINE_ROLES.get(family, "stt"),
+                "runtime": "custom-harness",
+            }
+            for family in ENGINE_FAMILIES
+        ]
+        # Resident vLLM slots: same inventory, not proxy targets. Apps use
+        # this (not catalog rows or factory active) to discover what is
+        # configured; readiness comes from /ready and /v1/models.
+        data.extend(
+            [
                 {
-                    "id": family,
+                    "id": "voxtral",
                     "object": "engine",
-                    "url": settings.engine_base_url(family),
-                }
-                for family in ENGINE_FAMILIES
-            ],
-        }
+                    "url": settings.vllm_base_url,
+                    "role": "stt",
+                    "runtime": "vllm",
+                    "model": settings.current_model(),
+                },
+                {
+                    "id": "qwen3-tts",
+                    "object": "engine",
+                    "url": settings.tts_base_url(),
+                    "role": "tts",
+                    "runtime": "vllm-omni",
+                    "model": settings.current_tts_model(),
+                },
+            ]
+        )
+        return {"object": "list", "data": data}
 
     @app.api_route(
         "/engines/{family}/{path:path}",

@@ -43,6 +43,11 @@ class AgentSettings(BaseSettings):
     stt_model: str | None = None
     stt_language: str | None = None
     stt_timeout: float = Field(default=120.0, gt=0)
+    # Full STT/TTS endpoint overrides (e.g. gateway /engines proxy URLs for
+    # custom backends). When set, they win over gateway_base_url + fixed
+    # paths, so a factory-planned custom pair runs with settings only.
+    stt_url_override: str | None = Field(default=None, validation_alias="STT_URL")
+    tts_url_override: str | None = Field(default=None, validation_alias="TTS_URL")
 
     # TTS voice and model sent with synthesis requests. Empty model means "let
     # the gateway decide" (its TTS engine's served model).
@@ -128,10 +133,14 @@ class AgentSettings(BaseSettings):
 
     @property
     def stt_url(self) -> str:
+        if self.stt_url_override and self.stt_url_override.strip():
+            return self.stt_url_override.strip().rstrip("/")
         return f"{self.gateway_base_url}/v1/audio/transcriptions"
 
     @property
     def tts_url(self) -> str:
+        if self.tts_url_override and self.tts_url_override.strip():
+            return self.tts_url_override.strip().rstrip("/")
         return f"{self.gateway_base_url}/v1/audio/speech"
 
     @property

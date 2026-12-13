@@ -9,8 +9,11 @@ WORKDIR /srv
 COPY deploy/requirements-admin.txt .
 RUN python -m pip install --no-cache-dir -r requirements-admin.txt
 
-COPY apps/admin ./admin
+COPY apps/__init__.py ./apps/__init__.py
+COPY apps/admin ./apps/admin
+COPY apps/supervisor ./apps/supervisor
 COPY factory ./factory
+COPY engines ./engines
 
 RUN useradd --create-home --uid 10002 adminuser \
     && chown -R adminuser:adminuser /srv

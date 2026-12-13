@@ -17,8 +17,8 @@ Auth when `SERVICE_API_KEY` is set: `Authorization: Bearer <key>` or
 | GET | `/health` | Liveness |
 | GET | `/ready` | Whether engines are serving |
 | GET | `/v1/models` | OpenAI-compatible model listing (capability payloads) |
-| GET | `/engines` | Gateway-routable custom-engine families |
-| GET,POST,PUT,DELETE | `/engines/{family}/{path}` | Single-front-door proxy to a custom engine |
+| GET | `/engines` | Shared engine inventory: custom families (role/runtime/URL) + resident voxtral/qwen3-tts slots (role/runtime/URL/model) |
+| GET,POST,PUT,DELETE | `/engines/{family}/{path}` | Single-front-door proxy to a custom engine (diagnostics; apps use canonical STT/TTS routes) |
 | WS | `/v1/realtime` | Transparent vLLM/OpenAI realtime proxy |
 | WS | `/v1/stream` | Simplified raw-PCM streaming protocol |
 | POST | `/v1/audio/transcriptions` | Batch file STT (ffmpeg-converted, `transcription.done` collected) |
@@ -39,7 +39,7 @@ Auth when `ADMIN_API_KEY` is set: `X-Admin-Key: <key>` or
 | GET | `/api/status` | Supervisor + vLLM aggregation (both engines, metrics) |
 | GET | `/api/logs` | Engine log tail (`?engine=stt\|tts&lines=N`) |
 | GET | `/api/catalog` | Multi-model catalog with gateway compatibility |
-| POST | `/api/models/load` | Load a model (`{"model", "engine"?}` + supervisor overrides) |
+| POST | `/api/models/load` | Load a vLLM/vLLM-Omni model (`{"model", "engine"?}` + supervisor overrides). Custom-harness ids are rejected (400) with factory guidance; unknown `engine` values are rejected; role mismatches are 422. Rejected loads never touch a supervisor. |
 | POST | `/api/models/plan` | Dry-run preview of a load (factory actions, 400/422 on bad input) |
 | POST | `/api/models/unload` | Stop the engine, free the GPU |
 | POST | `/api/models/restart` | Restart with current arguments |

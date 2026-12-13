@@ -204,3 +204,17 @@ def test_action_kind_validation() -> None:
 
     with pytest.raises(ValueError):
         Action("reboot", {})
+
+
+def test_cohere_requires_cuda_device() -> None:
+    sel = Selection(stt_id="CohereLabs/cohere-transcribe-2.0-vllm", stt_device="cpu")
+    errors = validate(sel)
+    assert any(
+        e["code"] == "unsupported_capability" and "cuda" in e["message"]
+        for e in errors
+    )
+    sel_cuda = Selection(
+        stt_id="CohereLabs/cohere-transcribe-2.0-vllm", stt_device="cuda"
+    )
+    # cuda alone (no residents in the same selection) validates ok.
+    assert validate(sel_cuda) == []

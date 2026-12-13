@@ -39,6 +39,22 @@ ENGINE_PORT_DEFAULTS: dict[str, int] = {
     "cohere-transcribe": 8021,
 }
 
+# Resident vLLM slots (always present in the base stack; custom-only stacks
+# still list them with their configured URLs so /engines is the single
+# inventory apps use instead of inferring readiness from catalog rows).
+RESIDENT_ENGINES: tuple[str, ...] = ("voxtral", "qwen3-tts")
+
+# Role/runtime for custom families (gateway image has no factory import).
+CUSTOM_ENGINE_ROLES: dict[str, str] = {
+    "faster-whisper": "stt",
+    "granite-turboctc": "stt",
+    "qwen3-asr": "stt",
+    "nemotron-streaming": "stt",
+    "cohere-transcribe": "stt",
+    "pocket-tts": "tts",
+    "libra-tts": "tts",
+}
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(

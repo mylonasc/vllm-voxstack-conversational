@@ -242,7 +242,7 @@ def test_tts_vllm_runtime_uses_supervisor_family() -> None:
 def test_duplicate_custom_family_second_slot_skipped() -> None:
     sel = Selection(stt_id=FASTER_WHISPER_ID, tts_id=FASTER_WHISPER_ID)
     override = build_override(sel)
-    assert list(override["services"]) == ["faster-whisper"]
+    assert list(override["services"]) == ["faster-whisper", "api"]
 
 
 def test_empty_family_skipped(monkeypatch) -> None:
@@ -370,3 +370,79 @@ def test_write_override_failure_cleans_tmp(monkeypatch, tmp_path) -> None:
             tmp_path / "out.yaml", Selection(stt_id=FASTER_WHISPER_ID)
         )
     assert list(tmp_path.glob(".compose-*.tmp")) == []
+
+
+# ---------------------------------------------------------------------------
+# arch-debt P0: resolved deployment spec (device env, model id, api wiring)
+# ---------------------------------------------------------------------------
+def test_cpu_selection_does_not_inherit_cuda_defaults() -> None:
+    sel = Selection(
+        stt_id="Qwen/Qwen3-ASR-0.6B-hf",
+        tts_id="Ekam/Libra-TTS",
+        stt_device="cpu",
+        tts_device="cpu",
+    )
+    override = build_override(sel)
+    qwen = override["services"]["qwen3-asr"]
+    libra = override["services"]["libra-tts"]
+    assert qwen["environment"]["QWEN_ASR_DEVICE"] == "cpu"
+    assert qwen["environment"]["QWEN_ASR_DTYPE"] == "float32"
+    assert qwen["environment"]["QWEN_ASR_MODEL_ID"] == "Qwen/Qwen3-ASR-0.6B-hf"
+    assert libra["environment"]["LIBRA_BACKEND"] == "onnx"
+    assert "deploy" not in qwen and "deploy" not in libra
+    # Custom-only: api wired via compose DNS, residents not emitted.
+    assert "vllm" not in override["services"]
+    assert "vllm-tts" not in override["services"]
+    api = override["services"]["api"]
+    import json as _json
+
+    urls = _json.loads(api["environment"]["ENGINE_BASE_URLS"])
+    assert urls["qwen3-asr"] == "http://qwen3-asr:8012"
+    assert urls["libra-tts"] == "http://libra-tts:8005"
+    text = dump_compose_yaml(override)
+    assert "!override" in text
+
+
+def test_cuda_selection_sets_cuda_env_and_gpu_reservation() -> None:
+    sel = Selection(
+        stt_id="Qwen/Qwen3-ASR-1.7B-hf",
+        tts_id=None,
+        stt_device="cuda",
+    )
+    override = build_override(sel)
+    svc = override["services"]["qwen3-asr"]
+    assert svc["environment"]["QWEN_ASR_DEVICE"] == "cuda"
+    assert svc["environment"]["QWEN_ASR_DTYPE"] == "bfloat16"
+    assert svc["environment"]["QWEN_ASR_MODEL_ID"] == "Qwen/Qwen3-ASR-1.7B-hf"
+    assert "deploy" in svc
+
+
+def test_granite_cpu_maps_dtype_float32() -> None:
+    sel = Selection(
+        stt_id="ibm-granite/granite-speech-5.0-470m-turboctc",
+        stt_device="cpu",
+        tts_id=None,
+    )
+    svc = build_override(sel)["services"]["granite-turboctc"]
+    assert svc["environment"]["GRANITE_DEVICE"] == "cpu"
+    assert svc["environment"]["GRANITE_DTYPE"] == "float32"
+
+
+def test_mixed_pair_wires_only_selected_resident() -> None:
+    sel = Selection(
+        stt_id="Systran/faster-whisper-base",
+        tts_id="Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice",
+    )
+    override = build_override(sel)
+    assert "vllm" not in override["services"]
+    assert override["services"]["vllm-tts"]["environment"]["MODEL"] == (
+        "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
+    )
+    assert "faster-whisper" in override["services"]
+    assert "api" in override["services"]
+
+
+def test_default_pair_emits_no_api_override() -> None:
+    sel = Selection(stt_id=VOXTRAL_ID, tts_id=QWEN06_ID)
+    override = build_override(sel)
+    assert set(override["services"]) == {"vllm", "vllm-tts"}

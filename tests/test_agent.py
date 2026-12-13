@@ -199,6 +199,21 @@ def test_agent_settings_urls() -> None:
     assert settings.tts_url == "http://api:8100/v1/audio/speech"
 
 
+def test_agent_settings_url_overrides() -> None:
+    settings = make_settings(
+        gateway_base_url="http://api:8100",
+        STT_URL="http://api:8100/engines/faster-whisper/v1/audio/transcriptions",
+        TTS_URL="http://api:8100/engines/libra-tts/v1/audio/speech",
+    )
+    assert (
+        settings.stt_url
+        == "http://api:8100/engines/faster-whisper/v1/audio/transcriptions"
+    )
+    assert (
+        settings.tts_url == "http://api:8100/engines/libra-tts/v1/audio/speech"
+    )
+
+
 def test_stt_failure_log_names_status_and_body(caplog) -> None:
     import asyncio
     import logging

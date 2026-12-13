@@ -14,7 +14,8 @@ WORKDIR /srv
 COPY deploy/requirements-agent.txt .
 RUN python -m pip install --no-cache-dir -r requirements-agent.txt
 
-COPY apps/agent ./agent
+COPY apps/__init__.py ./apps/__init__.py
+COPY apps/agent ./apps/agent
 
 RUN useradd --create-home --uid 10003 agentuser \
     && chown -R agentuser:agentuser /srv

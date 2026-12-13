@@ -89,8 +89,16 @@ def test_list_shows_configured_and_default_urls(make_client, engine_url) -> None
     body = client.get("/engines").json()
     by_id = {entry["id"]: entry for entry in body["data"]}
     assert by_id["faster-whisper"]["url"] == engine_url
+    assert by_id["faster-whisper"]["role"] == "stt"
+    assert by_id["faster-whisper"]["runtime"] == "custom-harness"
     assert by_id["pocket-tts"]["url"] == "http://127.0.0.1:8016"
-    assert len(by_id) == 7
+    assert by_id["pocket-tts"]["role"] == "tts"
+    # Residents are part of the same inventory (not proxy targets).
+    assert by_id["voxtral"]["role"] == "stt"
+    assert by_id["voxtral"]["runtime"] == "vllm"
+    assert by_id["qwen3-tts"]["role"] == "tts"
+    assert by_id["qwen3-tts"]["runtime"] == "vllm-omni"
+    assert len(by_id) == 9
 
 
 def test_unknown_family_is_404(make_client, engine_url) -> None:

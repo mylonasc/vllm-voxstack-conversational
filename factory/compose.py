@@ -8,7 +8,18 @@ docker calls, no model loads: pure dict + minimal YAML emitter.
 from __future__ import annotations
 
 import contextlib
+import json
 from pathlib import Path
+
+
+class _Override(dict):
+    """Dict wrapper emitted as ``!override`` so compose replaces (not merges).
+
+    Used for ``api.depends_on``: the base stack depends on both vLLM
+    residents, but a custom-only selection must NOT pull them. Without
+    ``!override`` compose would union the dependency keys and still start
+    the residents (GPU conflict).
+    """
 
 
 def model_family_for_supervisor(spec) -> str:
@@ -38,6 +49,56 @@ def _norm_device(device) -> str:
     return device.strip().lower()
 
 
+def _device_env(family: str, device: str, model_id: str | None = None) -> dict[str, str]:
+    """Device-specific env for a custom family (CPU vs CUDA).
+
+    Dockerfiles ship CUDA defaults (cua122 torch, float16/bfloat16,
+    cuda backends); CPU runs need float32/onnx/cpu. Model ids are pinned
+    from the selection where the server supports it (qwen3-asr,
+    faster-whisper); other families bake the model into the image/server.
+    """
+    norm = _norm_device(device)
+    cuda = norm == "cuda"
+    if family == "faster-whisper":
+        env: dict[str, str] = {
+            "WHISPER_DEVICE": "cuda" if cuda else "cpu",
+            "WHISPER_COMPUTE_TYPE": "float16" if cuda else "int8",
+        }
+        if model_id:
+            low = model_id.lower()
+            for size in ("tiny", "base", "small", "medium", "large-v3", "large"):
+                if size in low:
+                    env["WHISPER_MODEL_SIZE"] = size
+                    break
+        return env
+    if family == "granite-turboctc":
+        return {
+            "GRANITE_DEVICE": "cuda" if cuda else "cpu",
+            "GRANITE_DTYPE": "float16" if cuda else "float32",
+        }
+    if family == "qwen3-asr":
+        env = {
+            "QWEN_ASR_DEVICE": "cuda" if cuda else "cpu",
+            "QWEN_ASR_DTYPE": "bfloat16" if cuda else "float32",
+        }
+        if model_id:
+            env["QWEN_ASR_MODEL_ID"] = model_id
+        return env
+    if family == "nemotron-streaming":
+        return {"NEMOTRON_DEVICE": "cuda" if cuda else "cpu"}
+    if family == "libra-tts":
+        return {"LIBRA_BACKEND": "cuda" if cuda else "onnx"}
+    if family == "pocket-tts":
+        # Server defaults to cpu; cuda only when explicitly requested.
+        if cuda:
+            return {"POCKET_DEVICE": "cuda"}
+        return {"POCKET_DEVICE": "cpu"}
+    if family == "cohere-transcribe":
+        # Dedicated vLLM image: no device env; GPU is via deploy reservation.
+        return {}
+    return {}
+
+
 def build_override(sel) -> dict:
     """Build a compose override dict ``{"services": {...}}`` for *sel*.
 
@@ -52,7 +113,15 @@ def build_override(sel) -> dict:
     * Each ``custom-harness`` spec -> ``services[family]`` with
       ``image``/``ports``/``environment``/``volumes`` plus a ``deploy``
       GPU reservation only when ``device == "cuda"`` and
-      ``gpu_class == "exclusive-gpu"``.
+      ``gpu_class == "exclusive-gpu"``. Device-specific env (CPU float32 /
+      onnx vs CUDA float16/bfloat16 / cuda) and the selected model id
+      (QWEN_ASR_MODEL_ID, WHISPER_MODEL_SIZE) override image defaults so
+      ``--device cpu`` never inherits a CUDA default.
+    * ``services["api"]`` is emitted when customs are selected: it sets
+      ``ENGINE_BASE_URLS`` to compose-DNS URLs
+      (``http://<family>:<container_port>``) and replaces ``depends_on``
+      via ``!override`` so a custom-only selection does not pull the GPU
+      residents.
     * ``None`` ids (or unknown ids) are skipped. Empty selection ->
       ``{"services": {}}``.
     * Host ports follow ``VOXSTACK_PORT_<FAMILY>`` overrides; custom
@@ -107,6 +176,7 @@ def build_override(sel) -> dict:
             }
         }
 
+    custom_families: list[tuple[str, int | None]] = []
     for spec, device in (
         (stt_spec, stt_device),
         (tts_spec, tts_device),
@@ -150,8 +220,17 @@ def build_override(sel) -> dict:
             ports = [f"{host}:{container}"]
 
         norm = _norm_device(device)
+        # Start from catalog defaults, apply device-specific overrides, then
+        # cache env. Device mapping wins over stale CUDA defaults so a CPU
+        # selection never inherits e.g. QWEN_ASR_DEVICE=cuda.
         env = dict(env_defaults)
+        env.update(_device_env(fam, norm, getattr(spec, "id", None)))
         env.update(_cache.cache_env())
+
+        try:
+            from factory.services.gpu import EXCLUSIVE_GPU as _EXCLUSIVE_GPU
+        except Exception:
+            _EXCLUSIVE_GPU = frozenset()
 
         cache_src = _cache.cache_source()
         svc: dict = {
@@ -160,7 +239,7 @@ def build_override(sel) -> dict:
             "environment": env,
             "volumes": [f"{cache_src}:/cache/huggingface"],
         }
-        if norm == "cuda" and gpu_class == "exclusive-gpu":
+        if norm == "cuda" and (gpu_class == "exclusive-gpu" or fam in _EXCLUSIVE_GPU):
             svc["deploy"] = {
                 "resources": {
                     "reservations": {
@@ -175,6 +254,36 @@ def build_override(sel) -> dict:
                 }
             }
         services[fam] = svc
+        custom_families.append((fam, container))
+
+    if custom_families:
+        # Wire the gateway to customs via compose DNS (not host ports:
+        # inside `api`, 127.0.0.1 is the gateway itself). Replace depends_on
+        # so custom-only stacks don't pull the GPU residents.
+        engine_urls = {
+            fam: f"http://{fam}:{port}"
+            for fam, port in custom_families
+            if port is not None
+        }
+        depends: dict = {}
+        if "vllm" in services:
+            depends["vllm"] = {"condition": "service_healthy"}
+        if "vllm-tts" in services:
+            depends["vllm-tts"] = {"condition": "service_started"}
+        for fam, _port in custom_families:
+            depends[fam] = {"condition": "service_started"}
+        api: dict = {"depends_on": _Override(depends)}
+        if engine_urls:
+            api["environment"] = {
+                "ENGINE_BASE_URLS": json.dumps(engine_urls, sort_keys=True)
+            }
+        # Keep MODEL in sync when STT is vLLM; when STT is custom the
+        # gateway resolves via ENGINE_BASE_URLS (P1 dispatch).
+        if stt_spec is not None and getattr(stt_spec, "runtime", None) == "vllm":
+            api_env = dict(api.get("environment", {}))
+            api_env["MODEL"] = getattr(stt_spec, "id", stt_id)
+            api["environment"] = api_env
+        services["api"] = api
 
     out: dict = {"services": services}
     if any(
@@ -223,8 +332,9 @@ def _scalar(value) -> str:
 def dump_compose_yaml(compose: dict) -> str:
     """Dump *compose* to a minimal 2-space YAML string.
 
-    Supports dict/list/str/int/bool/None. Strings containing ``:``,
-    ``#`` or leading spaces are double-quoted.
+    Supports dict/list/str/int/bool/None plus :class:`_Override` (emitted
+    as ``!override`` so compose replaces rather than merges). Strings
+    containing ``:``, ``#`` or leading spaces are double-quoted.
     """
     lines: list[str] = []
 
@@ -233,7 +343,13 @@ def dump_compose_yaml(compose: dict) -> str:
         if isinstance(node, dict):
             for key, val in node.items():
                 k = str(key)
-                if isinstance(val, dict):
+                if isinstance(val, _Override):
+                    if val == {}:
+                        lines.append(f"{pad}{k}: !override {{}}")
+                    else:
+                        lines.append(f"{pad}{k}: !override")
+                        emit(dict(val), indent + 1)
+                elif isinstance(val, dict):
                     if val == {}:
                         lines.append(f"{pad}{k}: {{}}")
                     else:
