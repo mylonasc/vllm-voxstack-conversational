@@ -212,3 +212,97 @@ def test_store_never_raises_on_broken_backends(tmp_path):
     store.refresh()  # engine rows fail -> noted, not raised
     assert "failed" in store.last_message
     assert store.stack == []
+
+
+def _inspect_runner(present=True):
+    class _Result:
+        def __init__(self):
+            self.returncode = 0 if present else 1
+            self.stdout = ""
+            self.stderr = ""
+
+    def _run(cmd):
+        assert cmd[:3] == ["docker", "image", "inspect"]
+        return _Result()
+
+    return _run
+
+
+def test_engine_rows_report_image_presence(tmp_path):
+    store = Store(manager=FakeManager(), compose=FakeCompose(),
+                  state_path=tmp_path / "desired.json",
+                  docker_runner=_inspect_runner(True))
+    store.refresh()
+    assert store.engines, "expected engine rows"
+    assert all(row.image_present is True for row in store.engines)
+    absent = Store(manager=FakeManager(), compose=FakeCompose(),
+                   state_path=tmp_path / "desired.json",
+                   docker_runner=_inspect_runner(False))
+    absent.refresh()
+    assert all(row.image_present is False for row in absent.engines)
+
+
+def test_restart_engine_stops_then_starts(tmp_path):
+    manager = FakeManager()
+    store = Store(manager=manager, compose=FakeCompose(),
+                  state_path=tmp_path / "desired.json")
+    assert store.restart_engine("kyutai-stt", device="cpu")["ok"] is True
+    assert manager.calls[0][0] == "stop" and manager.calls[1][0] == "start"
+    assert manager.calls[1][2] == "cpu"
+
+
+def test_build_engine_records_log_and_note(tmp_path):
+    store = Store(manager=FakeManager(), compose=FakeCompose(),
+                  state_path=tmp_path / "desired.json",
+                  docker_runner=_inspect_runner(True))
+
+    class _Build:
+        def __init__(self):
+            self.returncode = 0
+            self.stdout = "BUILD LOG TAIL"
+            self.stderr = ""
+
+        def __call__(self, cmd):
+            assert cmd[:2] == ["docker", "build"]
+            return self
+
+    store._docker_runner = _Build()
+    store.refresh()
+    result = store.build_engine("kyutai-stt")
+    assert result["ok"] is True and result["tag"] == "engines/kyutai-stt"
+    assert store.build_logs["kyutai-stt"] == "BUILD LOG TAIL"
+    assert "build kyutai-stt: ok" in store.last_message
+
+
+def test_build_engine_failure_paths(tmp_path):
+    store = Store(manager=FakeManager(), compose=FakeCompose(),
+                  state_path=tmp_path / "desired.json",
+                  docker_runner=_inspect_runner(True))
+    store.refresh()
+    unknown = store.build_engine("no-such-family")
+    assert unknown["ok"] is False
+    assert "no-such-family" in store.build_logs
+
+
+def test_family_roles_covers_all_engine_families(tmp_path):
+    from factory.tui.store import family_roles
+
+    roles = family_roles()
+    assert roles["kyutai-stt"] == "stt"
+    assert roles["qwen3-asr"] == "stt"
+    assert roles["pocket-tts"] == "tts"
+    assert roles["libra-tts"] == "tts"
+    assert set(roles) >= {"cohere-transcribe", "faster-whisper",
+                          "granite-turboctc", "nemotron-streaming"}
+
+
+def test_engines_for_splits_stt_tts(tmp_path):
+    store = Store(manager=FakeManager(), compose=FakeCompose(),
+                  state_path=tmp_path / "desired.json")
+    store.refresh()
+    stt = {r.family for r in store.engines_for("stt")}
+    tts = {r.family for r in store.engines_for("tts")}
+    assert stt and tts and not (stt & tts)
+    assert "kyutai-stt" in stt and "pocket-tts" in tts
+    assert len(stt) + len(tts) == len(store.engines)
+    assert store.engines_for("nope") == []

@@ -30,6 +30,7 @@ from ..catalog import get_model, list_models
 from ..services.descriptor import list_services
 from ..services.manager import FakeServiceManager
 from ..services.state import DesiredState, load_state, save_state
+from . import images as _images
 from .compose_client import ComposeClient
 
 _HTTP_TIMEOUT = 1.5
@@ -46,6 +47,7 @@ class EngineRow:
     model: str | None
     pending_device: str = "auto"
     pending_model: str | None = None
+    image_present: bool | None = None
 
 
 @dataclass
@@ -101,6 +103,15 @@ def _active_model(models_url: str | None, http_get) -> tuple[bool | None, str | 
     return True, model
 
 
+def family_roles() -> dict[str, str]:
+    """Map serving family -> catalog role (custom-harness families only)."""
+    try:
+        return {m.serving.family: m.role for m in list_models()
+                if m.serving is not None and m.runtime == "custom-harness"}
+    except Exception:
+        return {}
+
+
 def gpu_summary(runner=None) -> GpuInfo:
     """One-line ``nvidia-smi`` VRAM summary; ``available=False`` when absent."""
     cmd = [
@@ -133,12 +144,22 @@ class Store:
         compose: ComposeClient | None = None,
         state_path: str | Path | None = None,
         http_get=None,
+        docker_runner=None,
     ) -> None:
         self.manager = manager if manager is not None else FakeServiceManager()
-        self.compose = compose if compose is not None else ComposeClient()
+        if compose is not None:
+            self.compose = compose
+        else:
+            try:
+                extra = tuple(family_roles())
+            except Exception:
+                extra = ()
+            self.compose = ComposeClient(extra_services=extra)
         default_state = Path.home() / ".config" / "voxstack" / "desired.json"
         self.state_path = Path(state_path) if state_path else default_state
         self._http_get = http_get if http_get is not None else _default_http_get
+        self._docker_runner = docker_runner
+        self.build_logs: dict[str, str] = {}
         self.engines: list[EngineRow] = []
         self.stack = []  # list[StackService]; untyped to keep the import light
         self.gpu = GpuInfo(False, "GPU: n/a")
@@ -211,6 +232,10 @@ class Store:
                         code = 0
                     ready = True if code == 200 else (False if code else None)
             previous = next((r for r in self.engines if r.family == fam), None)
+            try:
+                present = _images.image_present(desc.image, self._docker_runner)
+            except Exception:
+                present = None
             rows.append(
                 EngineRow(
                     family=fam,
@@ -222,9 +247,18 @@ class Store:
                     model=model,
                     pending_device=previous.pending_device if previous else "auto",
                     pending_model=previous.pending_model if previous else None,
+                    image_present=present,
                 )
             )
         return rows
+
+    def engines_for(self, role: str) -> list[EngineRow]:
+        """Engine rows filtered by catalog role (``stt`` / ``tts``)."""
+        try:
+            roles = family_roles()
+        except Exception:
+            roles = {}
+        return [r for r in self.engines if roles.get(r.family) == role]
 
     # -- engine actions -------------------------------------------------
     def variants(self, family: str) -> list[str]:
@@ -251,6 +285,19 @@ class Store:
                 return {"ok": False, "error": str(exc)}
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
+        if not result.get("started", result.get("running")) and \
+                "already in use" in str(result.get("error", "")):
+            # Stale exited container holds our --rm name: remove and retry once.
+            self.stop_engine(family)
+            try:
+                result = self.manager.start(family, device=device, model_id=model_id)
+            except TypeError:
+                try:
+                    result = self.manager.start(family, device=device)
+                except Exception as exc:
+                    return {"ok": False, "error": str(exc)}
+            except Exception as exc:
+                return {"ok": False, "error": str(exc)}
         ok = bool(result.get("started", result.get("running")))
         self.note(f"start {family}: {'ok' if ok else result.get('error', '?')}")
         return {"ok": ok, **result}
@@ -263,6 +310,39 @@ class Store:
         ok = "error" not in result
         self.note(f"stop {family}: {'ok' if ok else result.get('error', '?')}")
         return {"ok": ok, **result}
+
+    def restart_engine(
+        self, family: str, device: str = "auto", model_id: str | None = None
+    ) -> dict:
+        """Stop then start (sequential; reports the failing half)."""
+        stopped = self.stop_engine(family)
+        if not stopped.get("ok"):
+            return stopped
+        return self.start_engine(family, device=device, model_id=model_id)
+
+    def build_engine(self, family: str, no_cache: bool = False) -> dict:
+        """Build the harness image (minutes); result + log tail noted."""
+        tag = next((r.image for r in self.engines if r.family == family), None)
+        if tag is None:
+            try:
+                from ..services.descriptor import describe_family
+
+                desc = describe_family(family)
+                tag = desc.image if desc is not None else None
+            except Exception:
+                tag = None
+        try:
+            result = _images.build_image(
+                family, tag, no_cache=no_cache, runner=self._docker_runner)
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+        if result.get("ok"):
+            self.build_logs[family] = str(result.get("log") or "(build ok, no output)")
+            self.note(f"build {family}: ok")
+        else:
+            self.build_logs[family] = str(result.get("error") or "build failed")
+            self.note(f"build {family}: {result.get('error', '?')}")
+        return result
 
     def engine_logs(self, family: str, tail: int = 200) -> str:
         try:
@@ -439,5 +519,6 @@ __all__ = [
     "GpuInfo",
     "SelectionView",
     "Store",
+    "family_roles",
     "gpu_summary",
 ]

@@ -156,3 +156,43 @@ def test_down_and_logs():
     assert client.logs("admin") == "line1\nline2\n"
     assert client.logs("vllm") == ""  # no container -> empty
     assert client.logs("nope") == ""
+
+
+def test_create_store_wires_real_docker_manager():
+    from factory.services.docker import DockerServiceManager
+    from factory.tui.app import create_store
+
+    assert isinstance(create_store().manager, DockerServiceManager)
+
+
+def _inspect_custom(name, service, project="vllm-voxstack-conversational"):
+    return {
+        "Name": f"/{name}",
+        "Config": {
+            "Image": "engines/pocket-tts",
+            "Labels": {
+                "com.docker.compose.service": service,
+                "com.docker.compose.project": project,
+                "com.docker.compose.project.config_files": "/r/deploy/compose.yaml",
+            },
+        },
+        "State": {"Status": "exited", "Health": {"Status": "unknown"}},
+    }
+
+
+def test_extra_services_detected_but_never_missing():
+    ps = [_ps_line("vllm-voxstack-conversational-pocket-tts-1", "engines/pocket-tts")]
+    insp = [_inspect_custom("vllm-voxstack-conversational-pocket-tts-1", "pocket-tts")]
+    client = ComposeClient(runner=FakeRunner(ps, insp), extra_services=("pocket-tts",))
+    rows = {r.service: r for r in client.list_stack()}
+    assert rows["pocket-tts"].container == "vllm-voxstack-conversational-pocket-tts-1"
+    assert rows["pocket-tts"].state == "exited"
+    assert "qwen3-asr" not in rows  # undetected extras stay hidden
+    assert client.service_op("pocket-tts", "stop")["ok"] is True
+
+
+def test_extra_services_ignored_without_opt_in():
+    ps = [_ps_line("vllm-voxstack-conversational-pocket-tts-1", "engines/pocket-tts")]
+    insp = [_inspect_custom("vllm-voxstack-conversational-pocket-tts-1", "pocket-tts")]
+    client = ComposeClient(runner=FakeRunner(ps, insp))
+    assert "pocket-tts" not in {r.service for r in client.list_stack()}

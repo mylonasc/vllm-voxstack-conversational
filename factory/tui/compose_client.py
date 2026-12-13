@@ -75,6 +75,15 @@ def _parse_ps_line(line: str) -> dict | None:
     return payload
 
 
+def _is_candidate_image(image: str, extra: tuple[str, ...]) -> bool:
+    if image in STACK_IMAGES:
+        return True
+    if not extra:
+        return False
+    repo = image.split(":")[0]
+    return repo.startswith("voxstack-") or repo in {f"engines/{s}" for s in extra}
+
+
 def _health_from_status(status: str) -> str:
     text = str(status or "")
     if "(healthy)" in text:
@@ -89,9 +98,14 @@ def _health_from_status(status: str) -> str:
 class ComposeClient:
     """Inspect and control the compose stack; never raises."""
 
-    def __init__(self, runner=None, repo_root: str | Path | None = None) -> None:  # type: ignore[no-untyped-def]
+    def __init__(self, runner=None, repo_root: str | Path | None = None,
+                 extra_services: Sequence[str] | None = None) -> None:  # type: ignore[no-untyped-def]
         self._runner = runner if runner is not None else _default_runner
         self._repo_root = Path(repo_root) if repo_root is not None else _repo_root()
+        # Custom-harness families are also stack citizens when compose
+        # manages them (<project>-<family>-1 containers from override
+        # files); they appear only when detected, never as missing rows.
+        self._extra = tuple(extra_services or ())
 
     # -- discovery ------------------------------------------------------
     def _run(self, cmd: list[str]):  # type: ignore[no-untyped-def]
@@ -120,7 +134,7 @@ class ComposeClient:
             if entry is None:
                 continue
             image = str(entry.get("Image") or "")
-            if image not in STACK_IMAGES:
+            if not _is_candidate_image(image, self._extra):
                 continue
             names = entry.get("Names") or entry.get("Name") or ""
             name = str(names).split(",")[0].strip()
@@ -141,7 +155,7 @@ class ComposeClient:
             if not isinstance(labels, dict):
                 labels = {}
             service = str(labels.get("com.docker.compose.service") or "")
-            if service not in STACK_SERVICES:
+            if service not in STACK_SERVICES and service not in self._extra:
                 continue
             seen.add(service)
             state = item.get("State", {}) or {}
@@ -207,7 +221,7 @@ class ComposeClient:
         extra_files: Sequence[str] | None = None,
     ) -> dict:
         """Run ``stop`` / ``start`` / ``restart`` for one stack service."""
-        if service not in STACK_SERVICES:
+        if service not in STACK_SERVICES and service not in self._extra:
             return {"ok": False, "service": service, "op": op,
                     "error": f"unknown stack service {service!r}"}
         if op not in ("stop", "start", "restart"):

@@ -1,10 +1,11 @@
 """VoxStack service console (curses TUI).
 
-Three tabs over the existing control planes (no new protocols):
+Four tabs over the existing control planes (no new protocols):
 
-* **Engines** — custom-harness families (``DockerServiceManager``):
-  live running/health/ready/model, start (device + model variant),
-  stop, logs, wait-ready.
+* **STT / TTS** — custom-harness families split by role
+  (``DockerServiceManager``): live running/health/ready/model plus image
+  presence, start (device + model variant), stop, restart, build,
+  logs, wait-ready.
 * **Stack** — compose services (``vllm``, ``vllm-tts``, ``api``,
   ``admin``, ``agent``) in any project: state/health, up/stop/
   restart/down, logs.
@@ -26,7 +27,9 @@ import threading
 import time
 from contextlib import suppress
 from dataclasses import dataclass
+from pathlib import Path
 
+from ..services.docker import DockerServiceManager
 from .store import Store
 
 
@@ -51,9 +54,9 @@ class Tui:
         self.refresh_secs = max(1.0, refresh_secs)
         self.lock = threading.Lock()
         self.tab = 0
-        self.tabs = ("Engines", "Stack", "Config")
-        self.cursor = [0, 0, 0]
-        self.scroll = [0, 0, 0]
+        self.tabs = ("STT", "TTS", "Stack", "Config")
+        self.cursor = [0, 0, 0, 0]
+        self.scroll = [0, 0, 0, 0]
         self.popup: _PopupResult | None = None
         self.popup_cursor = 0
         self.popup_text = ""
@@ -141,7 +144,7 @@ class Tui:
             return self._popup_key(key)
         if key in (ord("q"), 27):
             return True
-        if key in (ord("1"), ord("2"), ord("3")):
+        if key in (ord("1"), ord("2"), ord("3"), ord("4")):
             self.tab = key - ord("1")
             return False
         if key == ord("\t"):
@@ -162,9 +165,9 @@ class Tui:
         if key == ord("R"):
             self._run_worker("refresh", lambda: None)
             return False
-        if self.tab == 0:
+        if self.tab in (0, 1):
             self._engines_key(key)
-        elif self.tab == 1:
+        elif self.tab == 2:
             self._stack_key(key)
         else:
             self._config_key(key)
@@ -172,8 +175,10 @@ class Tui:
 
     def _rows(self) -> list:
         if self.tab == 0:
-            return self.store.engines
+            return self.store.engines_for("stt")
         if self.tab == 1:
+            return self.store.engines_for("tts")
+        if self.tab == 2:
             return self.store.stack
         return self._config_rows()
 
@@ -187,16 +192,16 @@ class Tui:
 
     # -- tab actions ----------------------------------------------------
     def _current_engine(self):  # type: ignore[no-untyped-def]
-        rows = self.store.engines
+        rows = self.store.engines_for("stt" if self.tab == 0 else "tts")
         if not rows:
             return None
-        return rows[max(0, min(self.cursor[0], len(rows) - 1))]
+        return rows[max(0, min(self.cursor[self.tab], len(rows) - 1))]
 
     def _current_stack(self):  # type: ignore[no-untyped-def]
         rows = self.store.stack
         if not rows:
             return None
-        return rows[max(0, min(self.cursor[1], len(rows) - 1))]
+        return rows[max(0, min(self.cursor[self.tab], len(rows) - 1))]
 
     def _engines_key(self, key: int) -> None:
         row = self._current_engine()
@@ -217,7 +222,27 @@ class Tui:
                     self.store.note(f"no catalog models for {row.family}")
         elif key == ord("s") and row is not None:
             fam, dev, mid = row.family, row.pending_device, row.pending_model
-            self._run_worker(f"start {fam}", self.store.start_engine, fam, dev, mid)
+            if row.image_present is False:
+                self._open_confirm(
+                    f"{fam} image missing — build first? (slow)",
+                    lambda: self._run_worker(f"build {fam}", self.store.build_engine, fam))
+            else:
+                self._run_worker(f"start {fam}", self.store.start_engine, fam, dev, mid)
+        elif key == ord("b") and row is not None:
+            fam = row.family
+            self._open_confirm(f"build {fam} image? (minutes)",
+                               lambda: self._run_worker(
+                                   f"build {fam}", self.store.build_engine, fam))
+        elif key == ord("o") and row is not None:
+            text = self.store.build_logs.get(row.family, "")
+            self._open_logs(f"build {row.family}",
+                            text if text else "(no build log yet — press b)")
+        elif key == ord("r") and row is not None:
+            fam = row.family
+            self._open_confirm(f"restart {fam}?",
+                               lambda: self._run_worker(
+                                   f"restart {fam}", self.store.restart_engine,
+                                   fam, row.pending_device, row.pending_model))
         elif key == ord("x") and row is not None:
             fam = row.family
             self._open_confirm(f"stop {fam}?", lambda: self._run_worker(
@@ -413,9 +438,10 @@ class Tui:
             return
         self._draw_header(width)
         self._draw_tabs(width)
-        if self.tab == 0:
-            self._draw_engines(height, width)
-        elif self.tab == 1:
+        if self.tab in (0, 1):
+            self._draw_engines(height, width,
+                               self.store.engines_for("stt" if self.tab == 0 else "tts"))
+        elif self.tab == 2:
             self._draw_stack(height, width)
         else:
             self._draw_config(height, width)
@@ -483,9 +509,9 @@ class Tui:
     def _dot(running: bool) -> tuple[str, str]:
         return ("● UP", "green") if running else ("○ down", "red")
 
-    def _draw_engines(self, height: int, width: int) -> None:
-        rows = []
-        for row in self.store.engines:
+    def _draw_engines(self, height: int, width: int, rows: list) -> None:  # type: ignore[type-arg]
+        table = []
+        for row in rows:
             dot, color = self._dot(row.running)
             if row.running:
                 if row.ready is True:
@@ -497,15 +523,18 @@ class Tui:
             else:
                 state = (dot, color)
             model = row.pending_model or row.model or row.image
-            rows.append([
+            img = ("ok", "green") if row.image_present else \
+                ("--", "red") if row.image_present is False else ("?", "")
+            table.append([
                 (row.family, "cyan"),
-                (model[:48], ""),
+                (model[:40], ""),
                 (str(row.port or "-"), ""),
                 (row.pending_device, ""),
+                img,
                 state,
             ])
         self._table(2, height, width,
-                    ["ENGINE", "MODEL", "PORT", "START-AS", "STATE"], rows)
+                    ["ENGINE", "MODEL", "PORT", "DEV", "IMG", "STATE"], table)
 
     def _draw_stack(self, height: int, width: int) -> None:
         rows = []
@@ -540,9 +569,9 @@ class Tui:
                            self._color("yellow"))
 
     def _draw_footer(self, height: int, width: int) -> None:
-        if self.tab == 0:
-            hints = "↑↓ move · s start · x stop · d device · m model · l logs · w wait-ready · R refresh · tab switch · q quit"
-        elif self.tab == 1:
+        if self.tab in (0, 1):
+            hints = "↑↓ move · s start · x stop · r restart · d device · m model · b build · o build-log · l logs · w wait-ready · R refresh · q quit"
+        elif self.tab == 2:
             hints = "↑↓ move · u up · x stop · r restart · D down · l logs · R refresh · tab switch · q quit"
         else:
             hints = "↑↓ move · space/enter edit · R refresh · tab switch · q quit"
@@ -605,6 +634,11 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def create_store(state_path: str | Path | None = None) -> Store:
+    """Build the live store: real docker control, file desired-state."""
+    return Store(manager=DockerServiceManager(), state_path=state_path)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Launch the console; return 2 when no terminal/docker is usable."""
     args = _build_parser().parse_args(argv if argv is not None else sys.argv[1:])
@@ -617,9 +651,7 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:
         print(f"error: curses unavailable: {exc}", file=sys.stderr)
         return 2
-    from .store import Store as _Store
-
-    store = _Store(state_path=args.state_path)
+    store = create_store(state_path=args.state_path)
 
     def _enter(stdscr) -> None:
         Tui(stdscr, store, args.refresh).run()
