@@ -53,15 +53,15 @@ licenses and upstream links.
 
 | Modality | Service / model | Adapter | Details |
 |---|---|---|---|
-| STT (streaming) | Voxtral realtime (`mistralai/Voxtral-Mini-4B-Realtime-2602`) | `voxtral-realtime` | [notes](docs/engines/voxtral.md) |
-| STT (batch) | Cohere Transcribe 2.0 (`CohereLabs/cohere-transcribe-2.0-vllm`) | `cohere-transcribe` | [notes](docs/engines/cohere-transcribe.md) |
-| STT (batch) | Granite TurboCTC (`ibm-granite/granite-speech-5.0-470m-turboctc`) | `granite-ctc` | [notes](docs/engines/granite-turboctc.md) |
-| STT (batch) | Qwen3-ASR (`Qwen/Qwen3-ASR-1.7B-hf`, `0.6B`) | `qwen3-asr` | [notes](docs/engines/qwen3-asr.md) |
-| STT (streaming) | Nemotron streaming (`nvidia/nemotron-speech-streaming-en-0.6b`) | `nemotron-streaming` | [notes](docs/engines/nemotron-streaming.md) |
-| STT (batch) | faster-whisper baseline (Systran, e.g. `tiny`) | `faster-whisper` | [notes](docs/engines/faster-whisper.md) |
-| TTS (streaming) | Qwen3-TTS CustomVoice (`Qwen/Qwen3-TTS-*-CustomVoice`) | `qwen3-tts` | [notes](docs/engines/qwen3-tts.md) |
-| TTS (chunked) | Libra-TTS (Ekam, 8 voices + 12 styles) | `libra-tts` | [notes](docs/engines/libra-tts.md) |
-| TTS (streaming) | Pocket TTS (Kyutai, cloning-capable) | `pocket-tts` | [notes](docs/engines/pocket-tts.md) |
+| STT (streaming) | Voxtral realtime (`mistralai/Voxtral-Mini-4B-Realtime-2602`) | `voxtral-realtime` | [notes](https://mylonasc.github.io/vllm-voxstack-conversational/docs/engines/voxtral) |
+| STT (batch) | Cohere Transcribe 2.0 (`CohereLabs/cohere-transcribe-2.0-vllm`) | `cohere-transcribe` | [notes](https://mylonasc.github.io/vllm-voxstack-conversational/docs/engines/cohere-transcribe) |
+| STT (batch) | Granite TurboCTC (`ibm-granite/granite-speech-5.0-470m-turboctc`) | `granite-ctc` | [notes](https://mylonasc.github.io/vllm-voxstack-conversational/docs/engines/granite-turboctc) |
+| STT (batch) | Qwen3-ASR (`Qwen/Qwen3-ASR-1.7B-hf`, `0.6B`) | `qwen3-asr` | [notes](https://mylonasc.github.io/vllm-voxstack-conversational/docs/engines/qwen3-asr) |
+| STT (streaming) | Nemotron streaming (`nvidia/nemotron-speech-streaming-en-0.6b`) | `nemotron-streaming` | [notes](https://mylonasc.github.io/vllm-voxstack-conversational/docs/engines/nemotron-streaming) |
+| STT (batch) | faster-whisper baseline (Systran, e.g. `tiny`) | `faster-whisper` | [notes](https://mylonasc.github.io/vllm-voxstack-conversational/docs/engines/faster-whisper) |
+| TTS (streaming) | Qwen3-TTS CustomVoice (`Qwen/Qwen3-TTS-*-CustomVoice`) | `qwen3-tts` | [notes](https://mylonasc.github.io/vllm-voxstack-conversational/docs/engines/qwen3-tts) |
+| TTS (chunked) | Libra-TTS (Ekam, 8 voices + 12 styles) | `libra-tts` | [notes](https://mylonasc.github.io/vllm-voxstack-conversational/docs/engines/libra-tts) |
+| TTS (streaming) | Pocket TTS (Kyutai, cloning-capable) | `pocket-tts` | [notes](https://mylonasc.github.io/vllm-voxstack-conversational/docs/engines/pocket-tts) |
 
 Any other OpenAI-compatible server also works through the generic
 `openai-transcriptions` / `openai-speech` adapters. Per-engine serving

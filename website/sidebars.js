@@ -6,6 +6,22 @@ const sidebars = {
     "setup",
     "factory",
     "operations",
+    {
+      type: "category",
+      label: "Engines",
+      link: { type: "doc", id: "engines/index" },
+      items: [
+        "engines/voxtral",
+        "engines/qwen3-tts",
+        "engines/cohere-transcribe",
+        "engines/granite-turboctc",
+        "engines/qwen3-asr",
+        "engines/nemotron-streaming",
+        "engines/faster-whisper",
+        "engines/libra-tts",
+        "engines/pocket-tts",
+      ],
+    },
     "agent",
     {
       type: "category",
