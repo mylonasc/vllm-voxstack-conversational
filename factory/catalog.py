@@ -108,7 +108,7 @@ def _catalog() -> list[ModelSpec]:
         ModelSpec(
             id="CohereLabs/cohere-transcribe-2.0-vllm",
             role="stt",
-            runtime="vllm",
+            runtime="custom-harness",
             family="cohere-transcribe",
             params="~2B",
             size_gb=4.0,
