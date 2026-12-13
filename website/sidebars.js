@@ -6,6 +6,8 @@ const sidebars = {
     "setup",
     "factory",
     "operations",
+    "cli",
+    "http-api",
     {
       type: "category",
       label: "Engines",
