@@ -12,7 +12,7 @@ import json
 
 import pytest
 
-from supervisor.supervisor import (
+from apps.supervisor.supervisor import (
     FAMILY_QWEN_TTS,
     FAMILY_VOXTRAL,
     LoadOptions,

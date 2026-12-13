@@ -47,7 +47,7 @@ class FakeGateway:
 
 
 def make_settings(**overrides):
-    from agent.config import AgentSettings
+    from apps.agent.config import AgentSettings
 
     values: dict = {"_env_file": None, "openai_api_key": "test-key"}
     values.update(overrides)
@@ -59,7 +59,7 @@ async def collect(frames):
 
 
 def test_decode_wav_pcm_mono() -> None:
-    from agent.services import decode_wav_pcm
+    from apps.agent.services import decode_wav_pcm
 
     pcm, rate = decode_wav_pcm(make_wav(100, 22050))
     assert rate == 22050
@@ -67,7 +67,7 @@ def test_decode_wav_pcm_mono() -> None:
 
 
 def test_decode_wav_pcm_stereo_to_mono() -> None:
-    from agent.services import decode_wav_pcm
+    from apps.agent.services import decode_wav_pcm
 
     pcm, rate = decode_wav_pcm(make_wav(100, 16000, channels=2))
     assert rate == 16000
@@ -75,7 +75,7 @@ def test_decode_wav_pcm_stereo_to_mono() -> None:
 
 
 def test_decode_wav_pcm_rejects_non_wav() -> None:
-    from agent.services import decode_wav_pcm
+    from apps.agent.services import decode_wav_pcm
 
     with pytest.raises(ValueError):
         decode_wav_pcm(b"definitely not audio")
@@ -84,7 +84,7 @@ def test_decode_wav_pcm_rejects_non_wav() -> None:
 def test_stt_posts_segment_and_yields_transcript() -> None:
     from pipecat.frames.frames import TranscriptionFrame
 
-    from agent.services import VoxStackSTTService
+    from apps.agent.services import VoxStackSTTService
 
     async def run() -> None:
         service = VoxStackSTTService(make_settings())
@@ -98,7 +98,7 @@ def test_stt_posts_segment_and_yields_transcript() -> None:
 
 
 def test_stt_empty_text_yields_nothing() -> None:
-    from agent.services import VoxStackSTTService
+    from apps.agent.services import VoxStackSTTService
 
     async def run() -> None:
         service = VoxStackSTTService(make_settings())
@@ -111,7 +111,7 @@ def test_stt_empty_text_yields_nothing() -> None:
 
 
 def test_stt_upstream_error_yields_nothing() -> None:
-    from agent.services import VoxStackSTTService
+    from apps.agent.services import VoxStackSTTService
 
     async def run() -> None:
         service = VoxStackSTTService(make_settings())
@@ -126,7 +126,7 @@ def test_stt_upstream_error_yields_nothing() -> None:
 def test_tts_posts_text_and_yields_native_rate_audio() -> None:
     from pipecat.frames.frames import TTSAudioRawFrame
 
-    from agent.services import VoxStackTTSService
+    from apps.agent.services import VoxStackTTSService
 
     async def run() -> None:
         service = VoxStackTTSService(make_settings(tts_voice="Ryan"))
@@ -150,7 +150,7 @@ def test_tts_posts_text_and_yields_native_rate_audio() -> None:
 
 
 def test_tts_upstream_error_yields_nothing() -> None:
-    from agent.services import VoxStackTTSService
+    from apps.agent.services import VoxStackTTSService
 
     async def run() -> None:
         service = VoxStackTTSService(make_settings())
@@ -169,7 +169,7 @@ def test_raw_serializer_round_trip() -> None:
         TranscriptionFrame,
     )
 
-    from agent.services import RawPcmSerializer
+    from apps.agent.services import RawPcmSerializer
 
     async def run() -> None:
         serializer = RawPcmSerializer()
@@ -203,7 +203,7 @@ def test_stt_failure_log_names_status_and_body(caplog) -> None:
     import asyncio
     import logging
 
-    from agent.services import VoxStackSTTService
+    from apps.agent.services import VoxStackSTTService
 
     async def run() -> None:
         service = VoxStackSTTService(make_settings())
@@ -224,7 +224,7 @@ def test_tts_failure_log_names_status_and_body(caplog) -> None:
     import asyncio
     import logging
 
-    from agent.services import VoxStackTTSService
+    from apps.agent.services import VoxStackTTSService
 
     async def run() -> None:
         service = VoxStackTTSService(make_settings(tts_voice="Ryan"))
@@ -256,7 +256,7 @@ def test_voice_list_parsing() -> None:
 
 def test_clone_wav_validation() -> None:
 
-    from agent.voices import VoiceValidationError, inspect_clone_wav
+    from apps.agent.voices import VoiceValidationError, inspect_clone_wav
 
     with pytest.raises(VoiceValidationError):
         inspect_clone_wav(b"")
@@ -271,7 +271,7 @@ def test_clone_wav_validation() -> None:
 
 
 def test_voice_store_round_trip() -> None:
-    from agent.voices import VoiceStore
+    from apps.agent.voices import VoiceStore
 
     store = VoiceStore()
     descriptor = store.add("browser", make_wav(32000, 16000))
@@ -285,7 +285,7 @@ def test_voice_store_round_trip() -> None:
 def make_voice_client(**overrides):
     from fastapi.testclient import TestClient
 
-    from agent.main import create_app
+    from apps.agent.main import create_app
 
     client = TestClient(create_app(make_settings(**overrides)))
     client.__enter__()
@@ -351,8 +351,8 @@ def test_clone_upload_rejects_non_wav() -> None:
 
 
 def test_resolve_session_voice() -> None:
-    from agent.main import resolve_session_voice
-    from agent.voices import VoiceStore
+    from apps.agent.main import resolve_session_voice
+    from apps.agent.voices import VoiceStore
 
     settings = make_settings(tts_voices="ryan, Vivian")
     store = VoiceStore()
@@ -369,7 +369,7 @@ def test_resolve_session_voice() -> None:
 def test_tts_service_uses_session_voice() -> None:
     import asyncio
 
-    from agent.services import VoxStackTTSService
+    from apps.agent.services import VoxStackTTSService
 
     async def run() -> None:
         service = VoxStackTTSService(make_settings(), voice="Vivian")
@@ -388,7 +388,7 @@ def test_voice_cloning_env_parsing() -> None:
     import os
     from unittest import mock
 
-    from agent.config import AgentSettings
+    from apps.agent.config import AgentSettings
 
     with mock.patch.dict(os.environ, {"VOICE_CLONING": ""}, clear=False):
         assert AgentSettings(_env_file=None, openai_api_key="k").voice_cloning is False

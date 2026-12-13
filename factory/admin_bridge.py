@@ -1,6 +1,6 @@
 """Admin bridge (S09): translate admin load payloads to factory selections.
 
-Stdlib-only. Mirrors ``admin/main.py::_is_tts_engine`` so the dry-run
+Stdlib-only. Mirrors ``apps/admin/main.py::_is_tts_engine`` so the dry-run
 ``POST /api/models/plan`` path and the offline CLI agree on slot routing.
 """
 

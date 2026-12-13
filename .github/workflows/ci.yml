@@ -18,9 +18,9 @@ jobs:
           pip install -r requirements-dev.txt
           pip install pytest-cov
       - name: Lint
-        run: ruff check app admin agent supervisor factory tests examples/python scripts
+        run: ruff check app apps factory tests examples/python scripts
       - name: Test with coverage
-        run: pytest --cov=app --cov=admin --cov=supervisor --cov-report=term -q
+        run: pytest --cov=app --cov=apps --cov-report=term -q
 
   conformance:
     runs-on: ubuntu-latest

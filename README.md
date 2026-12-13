@@ -188,7 +188,7 @@ load/unload API (`/load` only toggles load reporting, and `/sleep`/`/wake_up` do
 not exist). To let an operator switch models without recreating containers, the
 vLLM image runs a small supervisor as its entrypoint:
 
-- `supervisor/supervisor.py` is **standard-library only**, starts `vllm serve` as
+- `apps/supervisor/supervisor.py` is **standard-library only**, starts `vllm serve` as
   a child process, and exposes a control API on the **internal** port `8001`;
 - the `admin` container is a separate `python:3.12-slim` service on port `8101`
   that calls the supervisor over the Compose network;
@@ -437,7 +437,7 @@ These configure the `admin` container.
 
 ### vLLM supervisor
 
-These configure `supervisor/supervisor.py` inside the vLLM container. Compose
+These configure `apps/supervisor/supervisor.py` inside the vLLM container. Compose
 passes them from `.env`.
 
 | Variable | Default | Description |
@@ -1030,7 +1030,7 @@ app/                 FastAPI service
   batch.py           file transcription through the realtime upstream
   audio.py           upload storage and ffmpeg conversion
   main.py            app factory, routes and lifespan
-admin/               admin dashboard service (separate container)
+apps/admin/          admin dashboard service (separate container)
   main.py            status aggregation and control forwarding
   metrics.py         Prometheus parser / vLLM metric summary
   catalog.py         curated multi-model catalog (Voxtral + Qwen3-TTS)
@@ -1043,7 +1043,7 @@ agent/               Pipecat voice-agent service (port 8103)
 factory/             model selection + service orchestration (stdlib-only)
                      catalog, controller, runtimes, services/, compose gen,
                      admin bridge, CLI — see the factory docs site page
-supervisor/          stdlib-only process supervisor (inside the vLLM container)
+apps/supervisor/     stdlib-only process supervisor (inside the vLLM container)
   supervisor.py      owns `vllm serve`, control API on port 8001
 engines/             custom engine images (Dockerfile + server + capability.json)
   ports.py           single source of truth for every port

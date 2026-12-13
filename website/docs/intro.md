@@ -41,7 +41,7 @@ and gateway TTS back to your speakers.
 ## Repository layout
 
 - `deploy/` — serving setup: compose file, Dockerfiles, per-service requirements.
-- `app/`, `admin/`, `agent/`, `supervisor/` — gateway, dashboard, agent, vLLM supervisor.
+- `app/`, `apps/admin/`, `apps/agent/`, `apps/supervisor/` — gateway, dashboard, agent, vLLM supervisor.
 - `spikes/` — time-boxed model benchmarks. Each spike is self-contained
   (harness, results JSON, write-up) and never imported by serving code.
   Start at [Spikes](./spikes).

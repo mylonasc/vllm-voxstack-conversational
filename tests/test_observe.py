@@ -16,7 +16,7 @@ def test_describe_turn_boundaries() -> None:
         UserStoppedSpeakingFrame,
     )
 
-    from agent.observe import describe
+    from apps.agent.observe import describe
 
     assert describe(UserStartedSpeakingFrame()) == {"type": "user_started"}
     assert describe(UserStoppedSpeakingFrame()) == {"type": "user_stopped"}
@@ -25,7 +25,7 @@ def test_describe_turn_boundaries() -> None:
 def test_describe_transcripts() -> None:
     from pipecat.frames.frames import InterimTranscriptionFrame, TranscriptionFrame
 
-    from agent.observe import describe
+    from apps.agent.observe import describe
 
     assert describe(InterimTranscriptionFrame(text="hel", user_id="", timestamp="t")) == {
         "type": "partial",
@@ -46,7 +46,7 @@ def test_describe_llm_stream() -> None:
         LLMTextFrame,
     )
 
-    from agent.observe import describe
+    from apps.agent.observe import describe
 
     assert describe(LLMFullResponseStartFrame()) == {"type": "llm_start"}
     assert describe(LLMTextFrame(text="Hi")) == {"type": "token", "text": "Hi"}
@@ -63,7 +63,7 @@ def test_describe_bot_audio_and_errors() -> None:
         TTSAudioRawFrame,
     )
 
-    from agent.observe import describe
+    from apps.agent.observe import describe
 
     assert describe(BotStartedSpeakingFrame()) == {"type": "bot_started"}
     assert describe(BotStoppedSpeakingFrame()) == {"type": "bot_stopped"}
@@ -75,7 +75,7 @@ def test_describe_bot_audio_and_errors() -> None:
 
 
 def test_session_events_register_emit_unregister() -> None:
-    from agent.observe import SessionEvents
+    from apps.agent.observe import SessionEvents
 
     async def run() -> None:
         queue = SessionEvents.register("s1")
@@ -99,7 +99,7 @@ def test_observer_forwards_and_throttles_audio() -> None:
     from pipecat.frames.frames import TranscriptionFrame, TTSAudioRawFrame
     from pipecat.observers.base_observer import FramePushed
 
-    from agent.observe import SessionEvents, SessionObserver
+    from apps.agent.observe import SessionEvents, SessionObserver
 
     async def run() -> None:
         queue = SessionEvents.register("s2")

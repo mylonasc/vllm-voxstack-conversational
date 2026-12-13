@@ -1,8 +1,8 @@
 """Factory runtime drivers (S03): supervisor-backed vLLM command builders.
 
-Thin adapters over :mod:`supervisor.supervisor` (stdlib-only). Drivers own
+Thin adapters over :mod:`apps.supervisor.supervisor` (stdlib-only). Drivers own
 per-runtime defaults and translate ``(ModelSpec, overrides)`` into
-``LoadOptions``; all CLI flags come from ``supervisor.build_command`` so the
+``LoadOptions``; all CLI flags come from ``apps.supervisor.build_command`` so the
 factory can never drift from the supervisor's golden commands.
 """
 
@@ -10,8 +10,8 @@ from __future__ import annotations
 
 from typing import Any, Protocol
 
-from supervisor.supervisor import LoadOptions
-from supervisor.supervisor import build_command as _build
+from apps.supervisor.supervisor import LoadOptions
+from apps.supervisor.supervisor import build_command as _build
 
 from .spec import ModelSpec
 

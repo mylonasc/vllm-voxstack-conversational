@@ -100,7 +100,7 @@ def test_match_capabilities_selects_by_task_and_attrs() -> None:
 
 
 async def test_agent_voice_resolution_and_fetch() -> None:
-    from agent.capabilities import fetch_engine_capabilities, resolve_tts_voice
+    from apps.agent.capabilities import fetch_engine_capabilities, resolve_tts_voice
 
     assert resolve_tts_voice("ryan", ["ryan", "vivian"]) == "ryan"
     assert resolve_tts_voice("RYAN", ["ryan"]) == "ryan"

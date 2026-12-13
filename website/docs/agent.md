@@ -35,8 +35,8 @@ links to, and the `agent.html` demo drives.
 ## Swappable modules
 
 Each stage is an independent service object, so modules can be replaced
-without touching the pipeline wiring (`agent/pipeline.py`,
-`agent/services.py`):
+without touching the pipeline wiring (`apps/agent/pipeline.py`,
+`apps/agent/services.py`):
 
 | Stage | Default | Swap it with |
 | --- | --- | --- |

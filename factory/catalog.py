@@ -1,6 +1,6 @@
 """Static model catalog (S01).
 
-Merges admin/catalog.py entries with engines/*/capability.json families
+Merges apps/admin/catalog.py entries with engines/*/capability.json families
 missing from the admin list (granite, qwen3-asr, nemotron, libra, pocket,
 faster-whisper). Ports come from engines/ports.py (single source of truth);
 gateway mirror app/config.py:ENGINE_PORT_DEFAULTS is asserted in tests.

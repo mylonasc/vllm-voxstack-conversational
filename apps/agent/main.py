@@ -82,7 +82,7 @@ def create_app(settings: AgentSettings | None = None) -> FastAPI:
         # voices/models from the gateway; degrade to static config silently.
         app.state.engine_capabilities = {}
         try:
-            from agent.capabilities import fetch_engine_capabilities
+            from apps.agent.capabilities import fetch_engine_capabilities
 
             app.state.engine_capabilities = await fetch_engine_capabilities(
                 settings.gateway_base_url,
@@ -91,7 +91,7 @@ def create_app(settings: AgentSettings | None = None) -> FastAPI:
             )
             tts_caps = app.state.engine_capabilities.get("tts", {})
             if tts_caps.get("voices"):
-                from agent.capabilities import resolve_tts_voice
+                from apps.agent.capabilities import resolve_tts_voice
 
                 settings.tts_voice = resolve_tts_voice(
                     settings.tts_voice,

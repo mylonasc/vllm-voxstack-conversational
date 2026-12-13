@@ -17,9 +17,9 @@ from urllib.parse import urlparse
 import pytest
 from fastapi.testclient import TestClient
 
-from admin.config import AdminSettings
-from admin.main import create_app
-from admin.metrics import parse_prometheus, summarize_metrics
+from apps.admin.config import AdminSettings
+from apps.admin.main import create_app
+from apps.admin.metrics import parse_prometheus, summarize_metrics
 
 METRICS = """\
 # HELP vllm:num_requests_running Number of requests running.
