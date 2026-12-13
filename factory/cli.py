@@ -92,8 +92,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p_plan.add_argument("--stt", default=DEFAULT_STT_ID)
     p_plan.add_argument("--tts", default=DEFAULT_TTS_ID)
     p_plan.add_argument("--llm", default=DEFAULT_LLM_MODEL)
-    p_plan.add_argument("--stt-device", choices=["cpu", "cuda"], default="cpu")
-    p_plan.add_argument("--tts-device", choices=["cpu", "cuda"], default="cpu")
+    p_plan.add_argument("--stt-device", choices=["auto", "cpu", "cuda"], default="auto")
+    p_plan.add_argument("--tts-device", choices=["auto", "cpu", "cuda"], default="auto")
     p_plan.add_argument(
         "--dry-run",
         action="store_true",
@@ -132,8 +132,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p_up.add_argument("--stt", default=DEFAULT_STT_ID)
     p_up.add_argument("--tts", default=DEFAULT_TTS_ID)
     p_up.add_argument("--llm", default=DEFAULT_LLM_MODEL)
-    p_up.add_argument("--stt-device", choices=["cpu", "cuda"], default="cpu")
-    p_up.add_argument("--tts-device", choices=["cpu", "cuda"], default="cpu")
+    p_up.add_argument("--stt-device", choices=["auto", "cpu", "cuda"], default="auto")
+    p_up.add_argument("--tts-device", choices=["auto", "cpu", "cuda"], default="auto")
     p_up.add_argument("--out", default="compose.factory.yaml")
     p_up.add_argument(
         "--dry-run",
@@ -325,8 +325,8 @@ def _cmd_up(args: argparse.Namespace) -> int:
             stt_id=stt_id,
             tts_id=tts_id,
             llm_model=getattr(args, "llm", DEFAULT_LLM_MODEL),
-            stt_device=getattr(args, "stt_device", "cpu"),
-            tts_device=getattr(args, "tts_device", "cpu"),
+            stt_device=getattr(args, "stt_device", "auto"),
+            tts_device=getattr(args, "tts_device", "auto"),
         )
         errors = validate(sel)
         if errors:

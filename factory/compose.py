@@ -11,6 +11,8 @@ import contextlib
 import json
 from pathlib import Path
 
+from .launch import resolve_custom_launch, resolve_device
+
 
 class _Override(dict):
     """Dict wrapper emitted as ``!override`` so compose replaces (not merges).
@@ -42,62 +44,6 @@ def model_family_for_supervisor(spec) -> str:
     except Exception:
         pass
     return "auto"
-
-
-def _norm_device(device) -> str:
-    if not isinstance(device, str) or not device:
-        return "cpu"
-    return device.strip().lower()
-
-
-def _device_env(family: str, device: str, model_id: str | None = None) -> dict[str, str]:
-    """Device-specific env for a custom family (CPU vs CUDA).
-
-    Dockerfiles ship CUDA defaults (cua122 torch, float16/bfloat16,
-    cuda backends); CPU runs need float32/onnx/cpu. Model ids are pinned
-    from the selection where the server supports it (qwen3-asr,
-    faster-whisper); other families bake the model into the image/server.
-    """
-    norm = _norm_device(device)
-    cuda = norm == "cuda"
-    if family == "faster-whisper":
-        env: dict[str, str] = {
-            "WHISPER_DEVICE": "cuda" if cuda else "cpu",
-            "WHISPER_COMPUTE_TYPE": "float16" if cuda else "int8",
-        }
-        if model_id:
-            low = model_id.lower()
-            for size in ("tiny", "base", "small", "medium", "large-v3", "large"):
-                if size in low:
-                    env["WHISPER_MODEL_SIZE"] = size
-                    break
-        return env
-    if family == "granite-turboctc":
-        return {
-            "GRANITE_DEVICE": "cuda" if cuda else "cpu",
-            "GRANITE_DTYPE": "float16" if cuda else "float32",
-        }
-    if family == "qwen3-asr":
-        env = {
-            "QWEN_ASR_DEVICE": "cuda" if cuda else "cpu",
-            "QWEN_ASR_DTYPE": "bfloat16" if cuda else "float32",
-        }
-        if model_id:
-            env["QWEN_ASR_MODEL_ID"] = model_id
-        return env
-    if family == "nemotron-streaming":
-        return {"NEMOTRON_DEVICE": "cuda" if cuda else "cpu"}
-    if family == "libra-tts":
-        return {"LIBRA_BACKEND": "cuda" if cuda else "onnx"}
-    if family == "pocket-tts":
-        # Server defaults to cpu; cuda only when explicitly requested.
-        if cuda:
-            return {"POCKET_DEVICE": "cuda"}
-        return {"POCKET_DEVICE": "cpu"}
-    if family == "cohere-transcribe":
-        # Dedicated vLLM image: no device env; GPU is via deploy reservation.
-        return {}
-    return {}
 
 
 def build_override(sel) -> dict:
@@ -138,8 +84,8 @@ def build_override(sel) -> dict:
 
     stt_id = getattr(sel, "stt_id", None)
     tts_id = getattr(sel, "tts_id", None)
-    stt_device = _norm_device(getattr(sel, "stt_device", "cpu"))
-    tts_device = _norm_device(getattr(sel, "tts_device", "cpu"))
+    stt_device = getattr(sel, "stt_device", "auto")
+    tts_device = getattr(sel, "tts_device", "auto")
 
     stt_spec = None
     tts_spec = None
@@ -155,6 +101,7 @@ def build_override(sel) -> dict:
         tts_spec = None
 
     if stt_spec is not None and getattr(stt_spec, "runtime", None) == "vllm":
+        resolve_device(stt_spec, stt_device)
         services["vllm"] = {
             "environment": {
                 "MODEL": getattr(stt_spec, "id", stt_id),
@@ -166,6 +113,7 @@ def build_override(sel) -> dict:
         "vllm",
         "vllm-omni",
     ):
+        resolve_device(tts_spec, tts_device)
         if getattr(tts_spec, "runtime", None) == "vllm-omni":
             fam = "qwen3-tts"
         else:
@@ -198,58 +146,46 @@ def build_override(sel) -> dict:
             serving = getattr(spec, "serving", None)
             if serving is None:
                 continue
-            image = getattr(serving, "image", "")
             try:
                 host = _ports.host_port(fam)
             except ValueError:
                 host = getattr(serving, "host_port", None)
             container = getattr(serving, "container_port", None)
-            env_defaults = dict(getattr(serving, "env_defaults", {}) or {})
-            gpu_class = str(getattr(serving, "gpu_class", "cpu") or "cpu")
         else:
-            image = desc.image
             try:
                 host = _ports.host_port(fam)
             except ValueError:
                 host = desc.host_port
             container = desc.container_port
-            env_defaults = dict(desc.env_defaults or {})
-            gpu_class = str(desc.gpu_class or "cpu")
 
         ports: list[str] = []
         if host is not None and container is not None:
             ports = [f"{host}:{container}"]
 
-        norm = _norm_device(device)
-        # Start from catalog defaults, apply device-specific overrides, then
-        # cache env. Device mapping wins over stale CUDA defaults so a CPU
-        # selection never inherits e.g. QWEN_ASR_DEVICE=cuda.
-        env = dict(env_defaults)
-        env.update(_device_env(fam, norm, getattr(spec, "id", None)))
-        env.update(_cache.cache_env())
-        if fam in {"cohere-transcribe", "pocket-tts"}:
+        launch = resolve_custom_launch(spec, device)
+        env = {**launch.env, **_cache.cache_env()}
+        if launch.needs_hf_token:
             # Resolve credentials when Compose runs, not in the generated file.
             env["HF_TOKEN"] = "${HF_TOKEN:-${HUGGING_FACE_HUB_TOKEN:-}}"
 
-        try:
-            from factory.services.gpu import EXCLUSIVE_GPU as _EXCLUSIVE_GPU
-        except Exception:
-            _EXCLUSIVE_GPU = frozenset()
-
         cache_src = _cache.cache_source()
         svc: dict = {
-            "image": image,
+            "image": launch.image,
             "ports": ports,
             "environment": env,
             "volumes": [f"{cache_src}:/cache/huggingface"],
         }
-        dockerfile = f"engines/{fam}/Dockerfile"
-        if (Path(__file__).resolve().parent.parent / dockerfile).is_file():
+        if launch.dockerfile:
             # Paths are relative to deploy/compose.yaml (the first -f file).
-            svc["build"] = {"context": "..", "dockerfile": dockerfile}
-            if fam == "cohere-transcribe":
-                svc["image"] = "voxstack-cohere-transcribe:local"
-        if norm == "cuda" and (gpu_class == "exclusive-gpu" or fam in _EXCLUSIVE_GPU):
+            svc["build"] = {"context": "..", "dockerfile": launch.dockerfile}
+        if container is not None:
+            ready_url = f"http://127.0.0.1:{container}{launch.ready_path}"
+            svc["healthcheck"] = {
+                "test": ["CMD", "python3", "-c", (
+                    f"import urllib.request; urllib.request.urlopen({ready_url!r}, timeout=5).close()"
+                )],
+            }
+        if launch.device == "cuda":
             svc["deploy"] = {
                 "resources": {
                     "reservations": {

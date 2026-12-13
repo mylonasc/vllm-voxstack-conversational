@@ -41,6 +41,9 @@ docker tag voxstack-<family>:local engines/<family>
 # then: curl http://127.0.0.1:<port>/ready  until {"status":"ready"}
 ```
 
+For Cohere, use `voxstack-cohere-transcribe:local` as the run image and
+probe `/v1/models` instead of `/ready`.
+
 Per-engine environment, ports and probes:
 
 | Family | Port | Device env (CPU run) | Probe |
@@ -89,9 +92,14 @@ stop the previous stack before switching to a selection that needs the GPU.
 The admin dashboard previews the same plan without applying it at
 `POST /api/models/plan`.
 
-Cohere-transcribe needs `--stt-device cuda` (dedicated vLLM image, no CPU
-mode); all other exclusive-GPU families accept `cpu` (CPU env + no GPU
-reservation) or `cuda` (GPU reservation, conflicts with residents).
+The default device, `auto`, chooses CUDA for the vLLM residents and Cohere,
+and CPU for the other custom engines. Explicit unsupported requests fail
+validation: the residents and Cohere cannot run on CPU, and the shipped
+faster-whisper and Pocket recipes are CPU-only. The other custom engines
+accept both CPU and CUDA. The standalone Docker runner uses the same device,
+model and readiness settings as Compose. For a variant such as Qwen3-ASR
+0.6B, pass its catalog `model_id` to the runner; the live matrix does this
+and verifies the served model before probing.
 
 ## One GPU: run engines sequentially
 

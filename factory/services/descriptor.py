@@ -12,8 +12,9 @@ from dataclasses import dataclass, field
 
 from .. import cache as _cache
 from .. import ports as _ports
-from ..catalog import list_models
-from ..spec import GpuClass
+from ..catalog import get_model, list_models
+from ..launch import readiness_path, resolve_custom_launch
+from ..spec import GpuClass, ModelSpec
 
 
 def _urls(host_port: int | None) -> tuple[str | None, str | None, str | None]:
@@ -51,21 +52,21 @@ class ServiceDescriptor:
             object.__setattr__(self, "models_url", models)
 
 
-def describe_family(family: str) -> ServiceDescriptor | None:
-    """Return the descriptor for one serving family, or None when unknown.
-
-    Dedupes catalog entries sharing the family; prefers a
-    gateway_compatible entry for image/ports. gpu_class comes from
-    serving.gpu_class; concurrency prefers capabilities["concurrency"]
-    then serving.concurrency.
-    """
+def _family_model(family: str) -> ModelSpec | None:
     entries = [
         m for m in list_models() if m.serving is not None and m.serving.family == family
     ]
     if not entries:
         return None
     compatible = [m for m in entries if m.gateway_compatible]
-    preferred = compatible[0] if compatible else entries[0]
+    return compatible[0] if compatible else entries[0]
+
+
+def describe_family(family: str) -> ServiceDescriptor | None:
+    """Return the descriptor for a serving family, preferring a gateway-compatible model."""
+    preferred = _family_model(family)
+    if preferred is None:
+        return None
     serving = preferred.serving
     assert serving is not None  # narrowed by the filter above
     concurrency: str = serving.concurrency
@@ -81,9 +82,15 @@ def describe_family(family: str) -> ServiceDescriptor | None:
     except ValueError:
         host = serving.host_port
     health_url, ready_url, models_url = _urls(host)
+    if ready_url is not None:
+        path = readiness_path(family)
+        ready_url = ready_url.removesuffix("/ready") + path
+        if path == "/v1/models":
+            health_url = ready_url
     return ServiceDescriptor(
         family=serving.family,
-        image=serving.image,
+        image=(resolve_custom_launch(preferred).image
+               if preferred.runtime == "custom-harness" else serving.image),
         host_port=host,
         container_port=serving.container_port,
         gpu_class=serving.gpu_class,
@@ -111,12 +118,16 @@ def list_services() -> list[ServiceDescriptor]:
 def docker_run_args(
     desc: ServiceDescriptor,
     *,
-    device: str = "cpu",
+    device: str = "auto",
+    model_id: str | None = None,
     name_prefix: str = "voxstack-",
     extra_env: dict[str, str] | None = None,
     hf_cache: str | None = None,
 ) -> list[str]:
-    """Build a `docker run` argv for a descriptor (no docker import needed).
+    """Build a `docker run` argv for a custom catalog model.
+
+    Pass ``model_id`` to select an exact variant; family-only runs use
+    the preferred catalog entry. Resident models use Compose instead.
 
     ``hf_cache`` selects the shared weight-cache reference (volume name or
     host path); the default follows ``VOXSTACK_HF_CACHE`` so re-runs reuse
@@ -124,27 +135,30 @@ def docker_run_args(
     exported so hub clients honor the mount even in images that do not set
     them (e.g. pocket-tts).
     """
+    spec = _family_model(desc.family) if model_id is None else get_model(model_id)
+    if spec is None or spec.family != desc.family:
+        raise ValueError(f"no model {model_id!r} for {desc.family}")
+    launch = resolve_custom_launch(spec, device)
     args = ["docker", "run", "--rm", "--name", f"{name_prefix}{desc.family}"]
     if desc.host_port is not None and desc.container_port is not None:
         args += ["-p", f"{desc.host_port}:{desc.container_port}"]
-    try:
-        from .gpu import EXCLUSIVE_GPU as _EXCLUSIVE_GPU
-    except Exception:
-        _EXCLUSIVE_GPU = frozenset()
-    if device == "cuda" and (
-        desc.gpu_class in ("resident", "exclusive-gpu")
-        or desc.family in _EXCLUSIVE_GPU
-    ):
+    if launch.device == "cuda":
         args += ["--gpus", "all"]
     args += _cache.cache_mount_args(hf_cache or _cache.cache_source())
-    merged: dict[str, str] = dict(desc.env_defaults or {})
-    merged.update(_cache.cache_env())
+    merged = {**launch.env, **_cache.cache_env()}
     if extra_env:
         for key, value in extra_env.items():
+            # Family-only diagnostic runs can still override the Whisper size.
+            ad_hoc_size = model_id is None and key == "WHISPER_MODEL_SIZE"
+            if (not ad_hoc_size and key in launch.env and key != "LIBRA_THREADS"
+                    and value != launch.env[key]):
+                raise ValueError(f"{key} conflicts with the resolved launch settings")
             merged[str(key)] = str(value)
+    if launch.needs_hf_token and "HF_TOKEN" not in merged:
+        args += ["-e", "HF_TOKEN"]
     for key in sorted(merged):
         args += ["-e", f"{key}={merged[key]}"]
-    args.append(desc.image)
+    args.append(launch.image)
     return args
 
 

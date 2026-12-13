@@ -25,19 +25,13 @@ from __future__ import annotations
 import threading
 from dataclasses import dataclass
 
+from ..launch import CUDA_CUSTOM_FAMILIES
+
 # GPU-resident vLLM pair (compose base): vllm-stt / vllm-tts.
 RESIDENT = frozenset({"voxtral", "qwen3-tts"})
 
 # On-demand GPU servers: exclusive when device == "cuda".
-EXCLUSIVE_GPU = frozenset(
-    {
-        "cohere-transcribe",
-        "nemotron-streaming",
-        "qwen3-asr",
-        "granite-turboctc",
-        "libra-tts",
-    }
-)
+EXCLUSIVE_GPU = CUDA_CUSTOM_FAMILIES
 
 # CPU-first families: coexist with anything (as does any device == "cpu").
 CPU_OK_ALWAYS = frozenset({"faster-whisper", "pocket-tts"})

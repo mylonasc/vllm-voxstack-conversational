@@ -80,8 +80,6 @@ def admin_load_to_selection(payload: dict) -> Selection:
             stt_id=None,
             tts_id=model_id,
             llm_model="gpt-4o",
-            stt_device="cpu",
-            tts_device="cpu",
             stt_overrides=None,
             tts_overrides=ov,
         )
@@ -89,8 +87,6 @@ def admin_load_to_selection(payload: dict) -> Selection:
         stt_id=model_id,
         tts_id=None,
         llm_model="gpt-4o",
-        stt_device="cpu",
-        tts_device="cpu",
         stt_overrides=ov,
         tts_overrides=None,
     )

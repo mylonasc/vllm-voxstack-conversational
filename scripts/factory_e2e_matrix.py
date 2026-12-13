@@ -34,15 +34,15 @@ MATRIX: list[dict] = [
         "name": "C1-voxtral+qwen3tts-0.6b",
         "stt": "mistralai/Voxtral-Mini-4B-Realtime-2602",
         "tts": "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice",
-        "stt_device": "cpu",
-        "tts_device": "cpu",
+        "stt_device": "cuda",
+        "tts_device": "cuda",
         "gpu": "resident pair (0.60+0.18)",
     },
     {
         "name": "C2-cohere+libra",
         "stt": "CohereLabs/cohere-transcribe-2.0-vllm",
         "tts": "Ekam/Libra-TTS",
-        "stt_device": "cpu",
+        "stt_device": "cuda",
         "tts_device": "cpu",
         "gpu": "cohere exclusive (swap-in, NOT alongside resident pair)",
     },
@@ -59,7 +59,7 @@ MATRIX: list[dict] = [
         "stt": "Qwen/Qwen3-ASR-1.7B-hf",
         "tts": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
         "stt_device": "cpu",
-        "tts_device": "cpu",
+        "tts_device": "cuda",
         "gpu": "cpu STT + resident TTS",
     },
     {
@@ -107,12 +107,12 @@ def run_plan_only() -> int:
     return 0 if not failures else 1
 
 
-def _probe_stt_direct(port: int, wav_bytes: bytes, timeout: float = 300.0) -> dict:
+def _probe_stt_direct(port: int, wav_bytes: bytes, model_id: str, timeout: float = 300.0) -> dict:
     """POST wav to a harness engine's transcriptions endpoint (httpx)."""
     import httpx
 
     files = {"file": ("probe.wav", wav_bytes, "audio/wav")}
-    data = {"response_format": "json"}
+    data = {"response_format": "json", "model": model_id}
     with httpx.Client(timeout=httpx.Timeout(timeout)) as client:
         resp = client.post(
             f"http://127.0.0.1:{port}/v1/audio/transcriptions",
@@ -132,7 +132,7 @@ def _probe_tts_direct(
     with httpx.Client(timeout=httpx.Timeout(timeout)) as client:
         resp = client.post(
             f"http://127.0.0.1:{port}/v1/audio/speech",
-            json={"input": text, "voice": voice},
+            json={"input": text, "voice": voice, "language": "en"},
         )
         resp.raise_for_status()
         return resp.content
@@ -198,27 +198,24 @@ def run_live(only: str | None = None, agent_url: str | None = None) -> int:
             continue
         stt_spec = get_model(combo["stt"])
         tts_spec = get_model(combo["tts"])
-        started: list[str] = []
+        started: dict[str, str] = {}
         blocked = False
         for action in out["actions"]:
             if action.kind == "start_service":
                 fam = action.detail["family"]
-                device = (
-                    combo["stt_device"]
-                    if stt_spec is not None and fam == stt_spec.family
-                    else combo["tts_device"]
-                )
+                device = action.detail["device"]
+                model_id = action.detail["model_id"]
                 desc = describe_family(fam)
                 print(
-                    f"start {fam} ({desc.image if desc else '?'} device={device}) ..."
+                    f"start {model_id} ({desc.image if desc else '?'} device={device}) ..."
                 )
-                res = mgr.start(fam, device=device)
+                res = mgr.start(fam, device=device, model_id=model_id)
                 print(f"  -> started={res.get('started')} port={res.get('port')}")
                 if not res.get("started"):
                     print(f"  BLOCKED: {res.get('error', res)}")
                     blocked = True
                     break
-                started.append(fam)
+                started[fam] = model_id
             elif action.kind == "supervisor_load":
                 print(f"note: {action.detail.get('target')} needs compose vLLM stack")
         if blocked:
@@ -227,8 +224,8 @@ def run_live(only: str | None = None, agent_url: str | None = None) -> int:
                     mgr.stop(fam)
             rc = 1
             continue
-        for fam in started:
-            ok = mgr.wait_ready(fam, timeout=300.0)
+        for fam, model_id in started.items():
+            ok = mgr.wait_ready(fam, timeout=300.0, model_id=model_id)
             print(f"ready {fam}: {ok}")
             if not ok:
                 blocked = True
@@ -243,7 +240,7 @@ def run_live(only: str | None = None, agent_url: str | None = None) -> int:
             desc = describe_family(stt_spec.family)
             if desc is not None and desc.host_port is not None:
                 try:
-                    result = _probe_stt_direct(desc.host_port, wav_bytes)
+                    result = _probe_stt_direct(desc.host_port, wav_bytes, stt_spec.id)
                     print(
                         f"STT {stt_spec.family}: {str(result.get('text', ''))[:120]!r}"
                     )

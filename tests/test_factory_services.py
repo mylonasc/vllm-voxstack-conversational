@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from engines.ports import ENGINE_FAMILIES, PORTS
 from factory.services import (
     FakeServiceManager,
@@ -42,8 +44,10 @@ def test_ports_match_registry_and_urls() -> None:
         assert desc.gpu_class in ("resident", "exclusive-gpu", "cpu"), fam
         assert isinstance(desc.concurrency, str) and desc.concurrency, fam
         assert isinstance(desc.env_defaults, dict), fam
-        assert desc.health_url == f"http://127.0.0.1:{want['host']}/health", fam
-        assert desc.ready_url == f"http://127.0.0.1:{want['host']}/ready", fam
+        ready_path = "/v1/models" if fam == "cohere-transcribe" else "/ready"
+        health_path = ready_path if fam == "cohere-transcribe" else "/health"
+        assert desc.health_url == f"http://127.0.0.1:{want['host']}{health_path}", fam
+        assert desc.ready_url == f"http://127.0.0.1:{want['host']}{ready_path}", fam
         assert desc.models_url == f"http://127.0.0.1:{want['host']}/v1/models", fam
     # Resident vLLM families resolve through the vllm-stt/vllm-tts port keys.
     voxtral = describe_family("voxtral")
@@ -74,8 +78,8 @@ def test_docker_run_args_ports_and_gpus() -> None:
     cpu_device_args = docker_run_args(gpu, device="cpu")
     assert "--gpus" not in cpu_device_args
 
-    cpu_cuda_args = docker_run_args(cpu, device="cuda")
-    assert "--gpus" not in cpu_cuda_args
+    with pytest.raises(ValueError, match="use cpu"):
+        docker_run_args(cpu, device="cuda")
 
     # env defaults + override + shared cache volume + hub env.
     env_args = docker_run_args(cpu, extra_env={"WHISPER_MODEL_SIZE": "small"})

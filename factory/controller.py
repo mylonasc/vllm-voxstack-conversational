@@ -9,6 +9,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from .launch import resolve_custom_launch, resolve_device
+
 
 @dataclass(frozen=True)
 class Selection:
@@ -17,8 +19,8 @@ class Selection:
     stt_id: str | None = None
     tts_id: str | None = None
     llm_model: str | None = "gpt-4o"
-    stt_device: str = "cpu"
-    tts_device: str = "cpu"
+    stt_device: str = "auto"
+    tts_device: str = "auto"
     stt_overrides: dict | None = None
     tts_overrides: dict | None = None
 
@@ -38,12 +40,6 @@ class Action:
             "wait_ready",
         ):
             raise ValueError(f"unknown action kind {self.kind!r}")
-
-
-def _norm_device(device: Any) -> str:
-    if not isinstance(device, str) or not device:
-        return "cpu"
-    return device.strip().lower()
 
 
 def _family_of(spec: Any) -> str:
@@ -91,7 +87,7 @@ def validate(sel: Selection) -> list[dict]:
     Voice/language checks live in S02 and are not repeated here.
     """
     from factory.catalog import get_model
-    from factory.services.gpu import EXCLUSIVE_GPU, RESIDENT, GpuArbiter
+    from factory.services.gpu import EXCLUSIVE_GPU, GpuArbiter
 
     errors: list[dict] = []
     try:
@@ -148,10 +144,6 @@ def validate(sel: Selection) -> list[dict]:
                 }
             )
 
-        # GPU arbitration without mutating any global arbiter: build the
-        # active GPU map from this selection alone. Resident vLLM families
-        # always hold the GPU (vLLM has no CPU mode); exclusive families
-        # hold it only when requested with device == "cuda".
         slot_specs: list[tuple[Any, str]] = []
         if stt_spec is not None and getattr(stt_spec, "role", None) == "stt":
             slot_specs.append((stt_spec, sel.stt_device))
@@ -159,47 +151,22 @@ def validate(sel: Selection) -> list[dict]:
             slot_specs.append((tts_spec, sel.tts_device))
 
         gpu_users: dict[str, str] = {}
-        for spec, device in slot_specs:
-            fam = _family_of(spec)
-            if not fam:
+        exclusive: set[str] = set()
+        for spec, requested in slot_specs:
+            try:
+                device = (resolve_custom_launch(spec, requested).device
+                          if spec.runtime == "custom-harness" else resolve_device(spec, requested))
+            except ValueError as exc:
+                errors.append({"code": "unsupported_capability", "message": str(exc)})
                 continue
-            gc = _gpu_class_of(spec)
-            norm = _norm_device(device)
-            is_resident = (fam in RESIDENT) or (gc == "resident")
-            is_exclusive = (fam in EXCLUSIVE_GPU) or (gc == "exclusive-gpu")
-            if is_resident or (is_exclusive and norm == "cuda"):
+            if device == "cuda":
+                fam = _family_of(spec)
                 gpu_users[fam] = "cuda"
-
-        # Device support: cohere-transcribe is a dedicated vLLM image and
-        # needs the GPU; a CPU request would silently produce a broken
-        # deployment (no --gpus, vLLM OOM/fail). Reject up front.
-        for spec, device in slot_specs:
-            fam = _family_of(spec)
-            if fam == "cohere-transcribe" and _norm_device(device) != "cuda":
-                errors.append(
-                    {
-                        "code": "unsupported_capability",
-                        "message": (
-                            "cohere-transcribe needs device 'cuda' (dedicated "
-                            "vLLM image); retry with --stt-device cuda after "
-                            "stopping the resident vLLM pair, or pick a "
-                            "CPU-first STT engine."
-                        ),
-                    }
-                )
+                if fam in EXCLUSIVE_GPU or _gpu_class_of(spec) == "exclusive-gpu":
+                    exclusive.add(fam)
 
         arb = GpuArbiter()
-        seen: set[str] = set()
-        for spec, device in slot_specs:
-            fam = _family_of(spec)
-            if not fam or fam in seen:
-                continue
-            gc = _gpu_class_of(spec)
-            norm = _norm_device(device)
-            is_exclusive = (fam in EXCLUSIVE_GPU) or (gc == "exclusive-gpu")
-            if not (is_exclusive and norm == "cuda"):
-                continue
-            seen.add(fam)
+        for fam in sorted(exclusive):
             others = {k: v for k, v in gpu_users.items() if k != fam}
             try:
                 decision = arb.can_start(fam, "cuda", active=others)
@@ -253,9 +220,10 @@ def plan(sel: Selection) -> list[Action]:
         if not fam:
             continue
         gc = _gpu_class_of(spec)
-        norm = _norm_device(device)
-        is_exclusive = (fam in EXCLUSIVE_GPU) or (gc == "exclusive-gpu")
         runtime = getattr(spec, "runtime", None)
+        launch = resolve_custom_launch(spec, device) if runtime == "custom-harness" else None
+        norm = launch.device if launch else resolve_device(spec, device)
+        is_exclusive = (fam in EXCLUSIVE_GPU) or (gc == "exclusive-gpu")
         # (1) stops for exclusive-cuda families (clean restart before start/load).
         if is_exclusive and norm == "cuda" and fam not in seen_stop:
             seen_stop.add(fam)
@@ -271,9 +239,9 @@ def plan(sel: Selection) -> list[Action]:
                 Action("supervisor_load", {"target": target, "payload": payload})
             )
         # (3) docker starts for custom-harness families.
-        elif runtime == "custom-harness":
+        elif launch is not None:
             starts.append(
-                Action("start_service", {"family": fam, "device": norm})
+                Action("start_service", {"family": fam, "model_id": launch.model_id, "device": norm})
             )
         # external-api / unknown runtimes: no local action.
 
@@ -282,7 +250,7 @@ def plan(sel: Selection) -> list[Action]:
         target = act.detail.get("target")
         waits.append(Action("wait_ready", {"target": target}))
     for act in starts:
-        waits.append(Action("wait_ready", {"family": act.detail.get("family")}))
+        waits.append(Action("wait_ready", {"family": act.detail["family"], "model_id": act.detail["model_id"]}))
 
     return stops + loads + starts + waits
 

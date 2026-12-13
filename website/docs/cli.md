@@ -35,7 +35,7 @@ voices, streaming, gateway compatibility, and the serving record
 
 ```bash
 python -m factory plan [--stt ID] [--tts ID] [--llm MODEL] \
-  [--stt-device cpu|cuda] [--tts-device cpu|cuda] [--dry-run] [--apply]
+  [--stt-device auto|cpu|cuda] [--tts-device auto|cpu|cuda] [--dry-run] [--apply]
 ```
 
 Validates the selection and prints ordered actions
@@ -78,7 +78,7 @@ Effective host ports: canonical `engines/ports.py` values plus
 
 ```bash
 python -m factory up [--stt ID] [--tts ID] [--llm MODEL] \
-  [--stt-device cpu|cuda] [--tts-device cpu|cuda] \
+  [--stt-device auto|cpu|cuda] [--tts-device auto|cpu|cuda] \
   [--out compose.factory.yaml] [--dry-run]
 ```
 

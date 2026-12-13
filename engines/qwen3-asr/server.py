@@ -102,6 +102,8 @@ def main(argv: list[str] | None = None) -> int:
     import json
 
     record = json.loads((Path(__file__).parent / "capability.json").read_text())
+    record["id"] = args.model_id
+    record["provenance"]["model"] = args.model_id
     harness = EngineHarness(
         record=record,
         warm_fn=warm,

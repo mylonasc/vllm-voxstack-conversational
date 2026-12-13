@@ -19,9 +19,9 @@ NEMOTRON_ID = "nvidia/nemotron-speech-streaming-en-0.6b"
 GRANITE_ID = "ibm-granite/granite-speech-5.0-470m-turboctc"
 
 
-def test_validate_ok_default_cpu() -> None:
+def test_validate_ok_default_auto() -> None:
     sel = Selection(stt_id=VOXTRAL_ID, tts_id=QWEN06_ID)
-    assert sel.stt_device == "cpu" and sel.tts_device == "cpu"
+    assert sel.stt_device == "auto" and sel.tts_device == "auto"
     assert validate(sel) == []
 
 

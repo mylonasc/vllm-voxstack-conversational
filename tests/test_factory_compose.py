@@ -17,6 +17,7 @@ from factory.compose import (
     write_override,
 )
 from factory.controller import Selection
+from factory.services.descriptor import describe_family, docker_run_args
 
 VOXTRAL_ID = "mistralai/Voxtral-Mini-4B-Realtime-2602"
 QWEN06_ID = "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
@@ -203,14 +204,40 @@ def test_cohere_compose_build_does_not_replace_base_image_tag() -> None:
     assert cohere["image"] == "voxstack-cohere-transcribe:local"
 
 
-def test_norm_device_coercions() -> None:
-    from factory.compose import _norm_device
+def test_compose_rejects_explicit_cpu_for_resident() -> None:
+    with pytest.raises(ValueError, match="use cuda"):
+        build_override(Selection(stt_id=VOXTRAL_ID, stt_device="cpu"))
 
-    assert _norm_device(None) == "cpu"
-    assert _norm_device("") == "cpu"
-    assert _norm_device(123) == "cpu"
-    assert _norm_device("  CUDA  ") == "cuda"
-    assert _norm_device("cpu") == "cpu"
+
+@pytest.mark.parametrize(
+    ("model_id", "device", "expected"),
+    [
+        ("Qwen/Qwen3-ASR-0.6B-hf", "cpu", {"QWEN_ASR_MODEL_ID": "Qwen/Qwen3-ASR-0.6B-hf",
+                                          "QWEN_ASR_DEVICE": "cpu", "QWEN_ASR_DTYPE": "float32"}),
+        ("Qwen/Qwen3-ASR-1.7B-hf", "cuda", {"QWEN_ASR_MODEL_ID": "Qwen/Qwen3-ASR-1.7B-hf",
+                                           "QWEN_ASR_DEVICE": "cuda", "QWEN_ASR_DTYPE": "bfloat16"}),
+        ("ibm-granite/granite-speech-5.0-470m-turboctc", "cpu",
+         {"GRANITE_DEVICE": "cpu", "GRANITE_DTYPE": "float32"}),
+        ("Ekam/Libra-TTS", "cpu", {"LIBRA_BACKEND": "onnx"}),
+        ("CohereLabs/cohere-transcribe-2.0-vllm", "cuda", {}),
+    ],
+)
+def test_compose_and_docker_run_share_launch_recipe(model_id, device, expected) -> None:
+    spec = get_model(model_id)
+    assert spec is not None
+    selection = (Selection(stt_id=model_id, stt_device=device) if spec.role == "stt"
+                 else Selection(tts_id=model_id, tts_device=device))
+    service = build_override(selection)["services"][spec.family]
+    desc = describe_family(spec.family)
+    assert desc is not None
+    args = docker_run_args(desc, model_id=model_id, device=device)
+    env = dict(args[i + 1].split("=", 1) for i, arg in enumerate(args) if arg == "-e" and "=" in args[i + 1])
+    for key, value in expected.items():
+        assert env[key] == service["environment"][key] == value
+    assert args[-1] == service["image"]
+    assert ("--gpus" in args) == ("deploy" in service) == (device == "cuda")
+    assert desc.ready_url is not None
+    assert desc.ready_url.split(f":{desc.host_port}")[-1] in service["healthcheck"]["test"][-1]
 
 
 def test_model_family_serving_fallback_and_bad_spec() -> None:
