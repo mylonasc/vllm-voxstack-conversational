@@ -11,7 +11,7 @@ ENV PYTHONUNBUFFERED=1 \
     HF_HOME=/cache/huggingface
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg libsndfile1 \
+    && apt-get install -y --no-install-recommends ffmpeg libsndfile1 gcc libc6-dev \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /srv/kyutai-stt
