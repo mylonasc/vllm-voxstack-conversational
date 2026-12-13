@@ -201,7 +201,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             binding = select_binding(settings, role, engine)
         except ValueError as exc:
-            return _reject("unsupported_capability", str(exc), 404)
+            logger.warning(
+                "Unsupported engine capability request: role=%s engine=%s",
+                role,
+                engine,
+                exc_info=exc,
+            )
+            return _reject("unsupported_capability", "Unsupported capability request", 404)
         if model and binding.model and binding.model != model:
             return _reject("unsupported_capability", "Model does not match the selected engine", 400)
         selected = await observe(settings, client, binding)
