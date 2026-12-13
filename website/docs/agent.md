@@ -1,6 +1,6 @@
 ---
 title: Voice agent (Pipecat)
-sidebar_position: 5
+sidebar_position: 6
 ---
 
 # Voice agent — the modular conversational system

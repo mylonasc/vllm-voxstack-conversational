@@ -1,0 +1,91 @@
+---
+title: Operations & GPU discipline
+sidebar_position: 5
+---
+
+# Operations & GPU discipline
+
+The stack is tuned for a **single 24 GB GPU** (figures below were measured
+on an RTX 4090; scale budgets proportionally on other cards). Two rules
+explain most incidents: GPU work must be **sequential**, and the default
+resident pair fits only **by allocator luck**.
+
+## Measured footprints (24 GB card)
+
+| Resident | Setting | Holds |
+| --- | --- | --- |
+| Voxtral STT (`vllm`) | `gpu 0.60` | ~15.6 GB |
+| Qwen3-TTS 0.6B (`vllm-tts`, fused 1-stage) | `gpu 0.18` + 1 GB KV | ~6.1 GB at init |
+| System + desktop | — | ~1.7 GB |
+
+Total co-running ≈ 23.4/24 GB — about **0.5 GB of margin**. Identical
+`compose up -d` boots sometimes yield `ready/ready`, sometimes a TTS
+`torch.OutOfMemoryError` (35 MB free, orchestrator `Failed core proc(s)`).
+That flakiness is expected at these budgets, not corruption: recover with
+the ladder below instead of chasing a deterministic boot.
+
+## Co-run rules
+
+1. **One GPU consumer at a time.** Custom CPU engines may co-run with the
+   residents; anything with `--gpus` (a vLLM swap-in, a `cuda` backend, a
+   larger TTS) needs the other side stopped first.
+2. **Qwen3-TTS 1.7B never fits next to the STT resident** — not at defaults,
+   not at reduced budgets. Run it only with STT stopped.
+3. **Prefer `compose down` over `compose stop`** when VRAM behavior is
+   suspect (e.g. after failed loads): failed loads can leave defunct core
+   processes pinning gigabytes that survive a mere `stop`.
+4. **Verify the baseline**: `nvidia-smi` should show ≈ 1.7 GB (plus your own
+   desktop) with nothing running. Hunt strays first: exited-but-present
+   containers holding ports, `timeout`-killed `docker run` clients (killing
+   the client does *not* stop the container — always `docker rm -f` it).
+
+## OOM diagnosis + recovery ladder
+
+Confirm the cause before resetting:
+
+```bash
+curl -s 'http://127.0.0.1:8101/api/logs?engine=tts&lines=40'  # OOM or something else?
+```
+
+1. **Full reset**: `docker compose -f deploy/compose.yaml down`, check
+   `nvidia-smi` is back near baseline, then fresh `up -d`.
+2. **Still failing?** Isolate contention from corruption: stop STT
+   (`docker compose -f deploy/compose.yaml stop vllm`), then admin
+   `POST /api/models/restart` with `{"engine": "tts"}`. Ready-alone proves
+   contention, not a broken model or image.
+3. **Last resort**: host reboot — GPU state occasionally survives container
+   teardown. Only with operator confirmation; other services may share the
+   host.
+
+Note: the `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` hint sometimes
+embedded in OOM text signals fragmentation, not a leak — still reboot the
+*stack*, not the host.
+
+## Swap-in / swap-out (exclusive engines)
+
+```bash
+docker compose -f deploy/compose.yaml stop   # free the GPU, keep containers
+# ... run the exclusive engine, probe it, stop + remove it ...
+docker compose -f deploy/compose.yaml start  # restore the residents
+# poll the admin /api/status until both supervisor phases are ready
+```
+
+## Port conflicts
+
+A host port already taken (container ports never change — only the host
+side is remapped):
+
+```bash
+export VOXSTACK_PORT_GRANITE_TURBOCTC=8022
+```
+
+Pair it with the gateway's `ENGINE_BASE_URLS` so the `/engines/*` proxy
+follows the remap (see [Model selection & custom engines](./factory)).
+Inspect the effective mapping with `python -m factory ports`.
+
+## Shared weight cache
+
+All custom engines download through the Hugging Face hub into one shared
+cache (`VOXSTACK_HF_CACHE`, default the `voxstack-hf-cache` volume), so
+re-runs never re-download gigabytes. Gated weights need `HF_TOKEN` in the
+environment. The vLLM pair keeps its own compose `hf-cache` volume.
