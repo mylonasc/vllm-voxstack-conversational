@@ -2,6 +2,13 @@
 
 from __future__ import annotations
 
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
 from factory.catalog import get_model
 from factory.compose import (
     build_override,
@@ -16,6 +23,7 @@ QWEN06_ID = "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
 VOXTRAL_TTS_ID = "mistralai/Voxtral-4B-TTS-2603"
 FASTER_WHISPER_ID = "Systran/faster-whisper-base"
 NEMOTRON_ID = "nvidia/nemotron-speech-streaming-en-0.6b"
+ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_model_family_for_supervisor() -> None:
@@ -146,33 +154,53 @@ def test_named_volume_cache_emits_top_level_volumes(monkeypatch) -> None:
     ]
 
 
-def test_compose_config_accepts_generated_override(tmp_path) -> None:
-    """QW4: the generator's product must be consumable by docker compose.
-
-    Runs `docker compose -f deploy/compose.yaml -f <gen> config` (no images,
-    no GPU, just the CLI). Skipped when docker is unavailable.
-    """
-    import shutil
-    import subprocess
-    from pathlib import Path as _Path
-
-    if shutil.which("docker") is None:
-        import pytest
-
-        pytest.skip("docker CLI not available")
-    sel = Selection(stt_id=FASTER_WHISPER_ID, tts_id=QWEN06_ID)
+@pytest.mark.parametrize(
+    ("sel", "selected"),
+    [
+        (Selection(stt_id=VOXTRAL_ID, tts_id=QWEN06_ID), {"vllm", "vllm-tts"}),
+        (Selection(stt_id=VOXTRAL_ID), {"vllm"}),
+        (Selection(tts_id=QWEN06_ID), {"vllm-tts"}),
+        (Selection(stt_id=FASTER_WHISPER_ID, tts_id=QWEN06_ID), {"faster-whisper", "vllm-tts"}),
+        (
+            Selection(stt_id="Qwen/Qwen3-ASR-0.6B-hf", tts_id="Ekam/Libra-TTS"),
+            {"qwen3-asr", "libra-tts"},
+        ),
+    ],
+)
+def test_compose_config_starts_only_selected_engines(tmp_path, sel, selected) -> None:
+    """Validate the merged graph for plain `up`, not just the override shape."""
+    if shutil.which("docker") is None or subprocess.run(
+        ["docker", "compose", "version"], capture_output=True, timeout=10,
+    ).returncode:
+        pytest.skip("Docker Compose CLI not available")
     target = tmp_path / "compose.factory.yaml"
     write_override(target, sel)
-    base = str(_Path(__file__).resolve().parent.parent / "deploy" / "compose.yaml")
     proc = subprocess.run(
-        ["docker", "compose", "-f", base, "-f", str(target), "config"],
+        ["docker", "compose", "-f", str(ROOT / "deploy/compose.yaml"),
+         "-f", str(target), "config", "--format", "json"],
         capture_output=True,
         text=True,
         timeout=60,
     )
     assert proc.returncode == 0, f"docker compose config failed:\n{proc.stderr[:2000]}"
-    assert "faster-whisper" in proc.stdout
-    assert "vllm-tts" in proc.stdout
+    services = json.loads(proc.stdout)["services"]
+    assert set(services) == selected | {"api", "admin", "agent"}
+    assert set(services["api"]["depends_on"]) == selected
+    for service in services.values():
+        assert set(service.get("depends_on", {})) <= services.keys()
+    if "vllm-tts" in selected:
+        assert set(services["vllm-tts"].get("depends_on", {})) == selected & {"vllm"}
+    for family in selected - {"vllm", "vllm-tts"}:
+        build = services[family]["build"]
+        assert Path(build["context"]) == ROOT
+        assert build["dockerfile"] == f"engines/{family}/Dockerfile"
+
+
+def test_cohere_compose_build_does_not_replace_base_image_tag() -> None:
+    selection = Selection(stt_id="CohereLabs/cohere-transcribe-2.0-vllm", stt_device="cuda")
+    cohere = build_override(selection)["services"]["cohere-transcribe"]
+    assert cohere["build"]["dockerfile"] == "engines/cohere-transcribe/Dockerfile"
+    assert cohere["image"] == "voxstack-cohere-transcribe:local"
 
 
 def test_norm_device_coercions() -> None:
@@ -242,7 +270,7 @@ def test_tts_vllm_runtime_uses_supervisor_family() -> None:
 def test_duplicate_custom_family_second_slot_skipped() -> None:
     sel = Selection(stt_id=FASTER_WHISPER_ID, tts_id=FASTER_WHISPER_ID)
     override = build_override(sel)
-    assert list(override["services"]) == ["faster-whisper", "api"]
+    assert list(override["services"]["api"]["depends_on"]) == ["faster-whisper"]
 
 
 def test_empty_family_skipped(monkeypatch) -> None:
@@ -390,13 +418,11 @@ def test_cpu_selection_does_not_inherit_cuda_defaults() -> None:
     assert qwen["environment"]["QWEN_ASR_MODEL_ID"] == "Qwen/Qwen3-ASR-0.6B-hf"
     assert libra["environment"]["LIBRA_BACKEND"] == "onnx"
     assert "deploy" not in qwen and "deploy" not in libra
-    # Custom-only: api wired via compose DNS, residents not emitted.
-    assert "vllm" not in override["services"]
-    assert "vllm-tts" not in override["services"]
+    # Custom-only: api wired via compose DNS, residents disabled by default.
+    for resident in ("vllm", "vllm-tts"):
+        assert override["services"][resident]["profiles"] == ["factory-unselected"]
     api = override["services"]["api"]
-    import json as _json
-
-    urls = _json.loads(api["environment"]["ENGINE_BASE_URLS"])
+    urls = json.loads(api["environment"]["ENGINE_BASE_URLS"])
     assert urls["qwen3-asr"] == "http://qwen3-asr:8012"
     assert urls["libra-tts"] == "http://libra-tts:8005"
     text = dump_compose_yaml(override)
@@ -434,7 +460,7 @@ def test_mixed_pair_wires_only_selected_resident() -> None:
         tts_id="Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice",
     )
     override = build_override(sel)
-    assert "vllm" not in override["services"]
+    assert override["services"]["vllm"]["profiles"] == ["factory-unselected"]
     assert override["services"]["vllm-tts"]["environment"]["MODEL"] == (
         "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
     )

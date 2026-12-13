@@ -70,17 +70,22 @@ files:
 
 ```bash
 PYTHONPATH=. python -m factory up --stt <id> --tts <id> --out compose.factory.yaml
-docker compose -f deploy/compose.yaml -f compose.factory.yaml up -d <service>
+docker compose -f deploy/compose.yaml -f compose.factory.yaml up -d --build
 ```
 
 The override pins vLLM `MODEL`/`MODEL_FAMILY` env and adds custom services
 (image, ports, shared cache volume, GPU reservations). Device selection
-(`--stt-device/--tts-device`) maps to engine env (`QWEN_ASR_DEVICE/DYPE`,
+(`--stt-device/--tts-device`) maps to engine env (`QWEN_ASR_DEVICE/DTYPE`,
 `GRANITE_DEVICE/DTYPE`, `LIBRA_BACKEND`, `WHISPER_*`, `NEMOTRON_DEVICE`)
 plus the selected model id (`QWEN_ASR_MODEL_ID`) so CPU runs never inherit
 CUDA defaults. The override also wires `api` via `ENGINE_BASE_URLS`
-(compose-DNS URLs like `http://qwen3-asr:8012`) and replaces `depends_on`
-via `!override` so a custom-only stack does not pull the GPU residents.
+(Compose DNS URLs like `http://qwen3-asr:8012`). The generated custom
+services have build recipes, and unselected resident services are disabled
+by default via the `factory-unselected` profile. Do not enable that profile
+when starting a factory-selected stack. The override uses `!override`
+(Docker Compose 2.24.4 or later) to prevent dependencies from bringing back
+unselected services. This controls what starts, not what is already running;
+stop the previous stack before switching to a selection that needs the GPU.
 The admin dashboard previews the same plan without applying it at
 `POST /api/models/plan`.
 

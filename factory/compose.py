@@ -15,11 +15,12 @@ from pathlib import Path
 class _Override(dict):
     """Dict wrapper emitted as ``!override`` so compose replaces (not merges).
 
-    Used for ``api.depends_on``: the base stack depends on both vLLM
-    residents, but a custom-only selection must NOT pull them. Without
-    ``!override`` compose would union the dependency keys and still start
-    the residents (GPU conflict).
+    Compose otherwise unions dependency keys, bringing unselected engines
+    back into the deployment.
     """
+
+
+_UNSELECTED_PROFILE = "factory-unselected"
 
 
 def model_family_for_supervisor(spec) -> str:
@@ -117,11 +118,11 @@ def build_override(sel) -> dict:
       onnx vs CUDA float16/bfloat16 / cuda) and the selected model id
       (QWEN_ASR_MODEL_ID, WHISPER_MODEL_SIZE) override image defaults so
       ``--device cpu`` never inherits a CUDA default.
-    * ``services["api"]`` is emitted when customs are selected: it sets
-      ``ENGINE_BASE_URLS`` to compose-DNS URLs
-      (``http://<family>:<container_port>``) and replaces ``depends_on``
-      via ``!override`` so a custom-only selection does not pull the GPU
-      residents.
+    * Custom services with a repo Dockerfile are buildable with Compose.
+      The Cohere wrapper gets its own tag, distinct from its upstream base.
+    * Partial and custom selections replace gateway dependencies and put
+      unselected residents behind an inactive profile. Custom engine URLs
+      use Compose DNS (``http://<family>:<container_port>``).
     * ``None`` ids (or unknown ids) are skipped. Empty selection ->
       ``{"services": {}}``.
     * Host ports follow ``VOXSTACK_PORT_<FAMILY>`` overrides; custom
@@ -226,6 +227,9 @@ def build_override(sel) -> dict:
         env = dict(env_defaults)
         env.update(_device_env(fam, norm, getattr(spec, "id", None)))
         env.update(_cache.cache_env())
+        if fam in {"cohere-transcribe", "pocket-tts"}:
+            # Resolve credentials when Compose runs, not in the generated file.
+            env["HF_TOKEN"] = "${HF_TOKEN:-${HUGGING_FACE_HUB_TOKEN:-}}"
 
         try:
             from factory.services.gpu import EXCLUSIVE_GPU as _EXCLUSIVE_GPU
@@ -239,6 +243,12 @@ def build_override(sel) -> dict:
             "environment": env,
             "volumes": [f"{cache_src}:/cache/huggingface"],
         }
+        dockerfile = f"engines/{fam}/Dockerfile"
+        if (Path(__file__).resolve().parent.parent / dockerfile).is_file():
+            # Paths are relative to deploy/compose.yaml (the first -f file).
+            svc["build"] = {"context": "..", "dockerfile": dockerfile}
+            if fam == "cohere-transcribe":
+                svc["image"] = "voxstack-cohere-transcribe:local"
         if norm == "cuda" and (gpu_class == "exclusive-gpu" or fam in _EXCLUSIVE_GPU):
             svc["deploy"] = {
                 "resources": {
@@ -256,7 +266,8 @@ def build_override(sel) -> dict:
         services[fam] = svc
         custom_families.append((fam, container))
 
-    if custom_families:
+    residents = {name for name in ("vllm", "vllm-tts") if name in services}
+    if services and (custom_families or len(residents) < 2):
         # Wire the gateway to customs via compose DNS (not host ports:
         # inside `api`, 127.0.0.1 is the gateway itself). Replace depends_on
         # so custom-only stacks don't pull the GPU residents.
@@ -266,9 +277,9 @@ def build_override(sel) -> dict:
             if port is not None
         }
         depends: dict = {}
-        if "vllm" in services:
+        if "vllm" in residents:
             depends["vllm"] = {"condition": "service_healthy"}
-        if "vllm-tts" in services:
+        if "vllm-tts" in residents:
             depends["vllm-tts"] = {"condition": "service_started"}
         for fam, _port in custom_families:
             depends[fam] = {"condition": "service_started"}
@@ -284,6 +295,13 @@ def build_override(sel) -> dict:
             api_env["MODEL"] = getattr(stt_spec, "id", stt_id)
             api["environment"] = api_env
         services["api"] = api
+        if "vllm" not in residents:
+            services["admin"] = {"depends_on": _Override()}
+            if "vllm-tts" in residents:
+                services["vllm-tts"]["depends_on"] = _Override()
+        for name in ("vllm", "vllm-tts"):
+            if name not in residents:
+                services[name] = {"profiles": [_UNSELECTED_PROFILE]}
 
     out: dict = {"services": services}
     if any(
