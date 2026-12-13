@@ -1,0 +1,98 @@
+---
+title: Troubleshooting
+---
+
+# Troubleshooting
+
+Find your symptom below. GPU and engine-setup background lives in
+[Operations & GPU discipline](./operations); engine specifics in the
+[Engine catalog](/engines).
+
+## GPU / VRAM
+
+**TTS `torch.OutOfMemoryError` (or `Failed core proc(s)`, supervisor phase
+`error`)** — the default resident budgets (≈15.6 + ≈6.1 GB of 24 GB) only
+fit by allocator luck. Follow the [recovery
+ladder](./operations#oom-diagnosis--recovery-ladder): confirm in the TTS
+logs, full `compose down`, check `nvidia-smi` is back near baseline, fresh
+`up -d`; if it still fails, restart TTS with STT stopped to separate
+contention from corruption.
+
+**Defunct `VLLM::StageEngi` processes pinning gigabytes after failed loads**
+— unclean kills leave core procs behind. `compose down` (not `stop`),
+verify the baseline, then reboot.
+
+**A `timeout`-killed `docker run` client exited but the GPU is still busy**
+— killing the client does *not* stop the container. `docker rm -f` the
+stray container.
+
+## Model loads
+
+**A dashboard load fails or times out** — a load cold-starts the new
+engine (minutes for compile + weights). Raise `ADMIN_CONTROL_TIMEOUT` /
+`VLLM_START_TIMEOUT` on slow disks; read the live vLLM log panel — invalid
+ids, gated models without `HF_TOKEN`, and OOM all appear there.
+`ADMIN_ALLOWED_MODELS` rejects anything not listed when set. After a
+successful load the gateway follows automatically; outside Compose, point
+`ADMIN_STATE_FILE` at the supervisor's state file or update `MODEL`.
+
+**Download fails or is very slow** — set `HF_TOKEN`
+(`HUGGING_FACE_HUB_TOKEN` also works); check disk space for the `hf-cache`
+volume and outbound access to Hugging Face. Custom engines share one cache
+(`VOXSTACK_HF_CACHE`), so a re-download after a rebuild means the mount is
+missing, not the weights.
+
+**Custom engine `/ready` stuck at `warm-failed`** — `warm()` sent input
+the server rejects (`not a RIFF/WAVE file`, `unknown language`). Warmups
+must be valid server input: a real silent WAV for STT, real text plus
+required fields (libra-TTS needs `language`) for TTS.
+
+## Gateway errors
+
+**`/ready` is 503 / `/v1/stream` reports "Could not connect to vLLM"** —
+check the vLLM container logs; inside Compose the gateway must use
+`http://vllm:8000` (host: `http://127.0.0.1:8000`); confirm
+`curl http://localhost:8000/health`; if vLLM runs with `--api-key`, set
+`VLLM_API_KEY`.
+
+**Dashboard shows "supervisor offline"** — the supervisor listens on 8001
+*inside* the vLLM container only. `admin` and `vllm` must share the Compose
+network with `SUPERVISOR_URL=http://vllm:8001`, and `SUPERVISOR_API_KEY`
+must match on both sides or status/log calls return `401`.
+
+**`401 Invalid or missing API key`** — send `Authorization: Bearer <key>`
+or `X-API-Key: <key>` for HTTP; for WebSockets use `?api_key=<key>` or the
+`openai-insecure-api-key.<key>` subprotocol (which carries the *service*
+key when `SERVICE_API_KEY` is set).
+
+**`503 Too many active transcription sessions`** — raise `MAX_SESSIONS` if
+the GPU has headroom, or retry; `/health` shows `active_sessions`.
+
+**`504 Timed out while talking to vLLM`** — long files need a larger
+`BATCH_TIMEOUT`; check vLLM logs for queuing, context overflow
+(`max-model-len`) or GPU errors; lower `MAX_AUDIO_SECONDS` so oversized
+requests fail fast with `400`.
+
+**`ffmpeg could not decode the upload`** — confirm the file has an audio
+track and isn't corrupt; upload raw PCM instead; install ffmpeg on the host
+when running the gateway outside Docker.
+
+## Agent silence
+
+**No reply on the agent `/ws`** — the turn ends on VAD silence: append
+~1.5 s of trailing silence to the clip and send 16 kHz mono PCM16 binary
+frames. The agent always uses the *resident* STT/TTS; probe custom engines
+directly instead of forcing them through the agent.
+
+**No final transcript after a stream ends** — send
+`{"type":"input_audio_buffer.commit","final":true}` (or `{"type":"close"}`)
+and keep reading until `transcription.done`. Hitting the audio limit ends
+the turn with an `error` event automatically; a vLLM disconnect surfaces as
+an `error` event too.
+
+## Demos
+
+**Browser microphone does not start** — `getUserMedia` needs `https://`
+or `http://localhost`; grant microphone permission; never open
+`index.html` through `file://`, serve the directory over HTTP
+(`python3 -m http.server 5173 -d examples/browser`).

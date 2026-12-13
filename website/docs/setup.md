@@ -67,8 +67,7 @@ Everything is environment variables in `.env` (copied from
 | `AGENT_VOICE_CLONING` | unset | Set to `true` for cloning-capable engines (enables sample recording) |
 | `AGENT_STT_MODEL` / `AGENT_TTS_MODEL` | unset (follow the engines) | Pin STT/TTS models instead of following admin switches |
 
-The full variable list lives in `deploy/.env.example` and the repo README's
-Configuration section.
+The full variable list lives in `deploy/.env.example`.
 
 ## Run
 
@@ -98,4 +97,5 @@ behind a trusted proxy/VPN, and set `ADMIN_API_KEY` if you expose it.
 The base stack serves one fixed model pair. To run any other STT/TTS
 combination or the custom harness engines (one container each, GPU-safe
 sequencing, shared weight cache), see [Model selection &
-custom engines](./factory).
+custom engines](./factory). For VRAM budgets, co-run rules and OOM
+recovery, see [Operations & GPU discipline](./operations).

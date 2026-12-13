@@ -53,15 +53,15 @@ licenses and upstream links.
 
 | Modality | Service / model | Adapter | Details |
 |---|---|---|---|
-| STT (streaming) | Voxtral realtime (`mistralai/Voxtral-Mini-4B-Realtime-2602`) | `voxtral-realtime` | [notes](docs/engines/voxtral.md) |
-| STT (batch) | Cohere Transcribe 2.0 (`CohereLabs/cohere-transcribe-2.0-vllm`) | `cohere-transcribe` | [notes](docs/engines/cohere-transcribe.md) |
-| STT (batch) | Granite TurboCTC (`ibm-granite/granite-speech-5.0-470m-turboctc`) | `granite-ctc` | [notes](docs/engines/granite-turboctc.md) |
-| STT (batch) | Qwen3-ASR (`Qwen/Qwen3-ASR-1.7B-hf`, `0.6B`) | `qwen3-asr` | [notes](docs/engines/qwen3-asr.md) |
-| STT (streaming) | Nemotron streaming (`nvidia/nemotron-speech-streaming-en-0.6b`) | `nemotron-streaming` | [notes](docs/engines/nemotron-streaming.md) |
-| STT (batch) | faster-whisper baseline (Systran, e.g. `tiny`) | `faster-whisper` | [notes](docs/engines/faster-whisper.md) |
-| TTS (streaming) | Qwen3-TTS CustomVoice (`Qwen/Qwen3-TTS-*-CustomVoice`) | `qwen3-tts` | [notes](docs/engines/qwen3-tts.md) |
-| TTS (chunked) | Libra-TTS (Ekam, 8 voices + 12 styles) | `libra-tts` | [notes](docs/engines/libra-tts.md) |
-| TTS (streaming) | Pocket TTS (Kyutai, cloning-capable) | `pocket-tts` | [notes](docs/engines/pocket-tts.md) |
+| STT (streaming) | Voxtral realtime (`mistralai/Voxtral-Mini-4B-Realtime-2602`) | `voxtral-realtime` | [notes](https://mylonasc.github.io/vllm-voxstack-conversational/docs/engines/voxtral) |
+| STT (batch) | Cohere Transcribe 2.0 (`CohereLabs/cohere-transcribe-2.0-vllm`) | `cohere-transcribe` | [notes](https://mylonasc.github.io/vllm-voxstack-conversational/docs/engines/cohere-transcribe) |
+| STT (batch) | Granite TurboCTC (`ibm-granite/granite-speech-5.0-470m-turboctc`) | `granite-ctc` | [notes](https://mylonasc.github.io/vllm-voxstack-conversational/docs/engines/granite-turboctc) |
+| STT (batch) | Qwen3-ASR (`Qwen/Qwen3-ASR-1.7B-hf`, `0.6B`) | `qwen3-asr` | [notes](https://mylonasc.github.io/vllm-voxstack-conversational/docs/engines/qwen3-asr) |
+| STT (streaming) | Nemotron streaming (`nvidia/nemotron-speech-streaming-en-0.6b`) | `nemotron-streaming` | [notes](https://mylonasc.github.io/vllm-voxstack-conversational/docs/engines/nemotron-streaming) |
+| STT (batch) | faster-whisper baseline (Systran, e.g. `tiny`) | `faster-whisper` | [notes](https://mylonasc.github.io/vllm-voxstack-conversational/docs/engines/faster-whisper) |
+| TTS (streaming) | Qwen3-TTS CustomVoice (`Qwen/Qwen3-TTS-*-CustomVoice`) | `qwen3-tts` | [notes](https://mylonasc.github.io/vllm-voxstack-conversational/docs/engines/qwen3-tts) |
+| TTS (chunked) | Libra-TTS (Ekam, 8 voices + 12 styles) | `libra-tts` | [notes](https://mylonasc.github.io/vllm-voxstack-conversational/docs/engines/libra-tts) |
+| TTS (streaming) | Pocket TTS (Kyutai, cloning-capable) | `pocket-tts` | [notes](https://mylonasc.github.io/vllm-voxstack-conversational/docs/engines/pocket-tts) |
 
 Any other OpenAI-compatible server also works through the generic
 `openai-transcriptions` / `openai-speech` adapters. Per-engine serving
@@ -183,598 +183,94 @@ deployments.
 
 ## Admin dashboard and model switching
 
-vLLM serves **exactly one model per process** and has no runtime
-load/unload API (`/load` only toggles load reporting, and `/sleep`/`/wake_up` do
-not exist). To let an operator switch models without recreating containers, the
-vLLM image runs a small supervisor as its entrypoint:
+vLLM serves exactly one model per process, so the vLLM image runs a
+stdlib-only supervisor (`apps/supervisor/supervisor.py`) as its entrypoint: it
+owns `vllm serve` and exposes a control API on internal port `8001`. The
+`admin` container (`:8101`) drives load/unload/restart through it, per
+engine, without recreating containers. A switch is disruptive (cold start,
+minutes); either engine reloads independently of the other.
 
-- `apps/supervisor/supervisor.py` is **standard-library only**, starts `vllm serve` as
-  a child process, and exposes a control API on the **internal** port `8001`;
-- the `admin` container is a separate `python:3.12-slim` service on port `8101`
-  that calls the supervisor over the Compose network;
-- neither the admin container nor the supervisor needs Docker, a GPU, or extra
-  Python packages beyond what they already use.
-
-Loading a model stops the current `vllm serve` process (freeing GPU memory),
-then starts a new one. A model switch is therefore disruptive and takes as long
-as a cold start, commonly several minutes; the dashboard shows the `starting`
-phase and streams the log meanwhile. Unload stops vLLM without starting another
-model. Restart reuses the current arguments.
-
-### Using the dashboard
-
-Open <http://localhost:8101> after `docker compose -f deploy/compose.yaml up`. The dashboard shows:
-
-- the active model, supervisor phase, PID and uptime;
-- vLLM engine statistics parsed from its Prometheus `/metrics` endpoint
-  (requests running/waiting, time-to-first-token, end-to-end latency, token
-  counters, KV-cache utilisation, WebSocket connections);
-- GPU memory, utilisation and temperature from `nvidia-smi`, plus the processes
-  using the card;
-- a curated catalog of Voxtral and Qwen3-TTS models, with a note when a
-  model is not compatible with this gateway's realtime or TTS paths;
-- a custom-model load form (max model length, KV-cache bytes, GPU memory
-  utilisation, extra `vllm serve` flags) and the live vLLM log.
-- a **Demos & pipeline** card linking the full interactive loop and its
-  stages: the voice agent pipeline (microphone → gateway STT → LLM →
-  gateway TTS → speaker), the standalone STT/TTS browser demos, and the
-  gateway API docs. Serve the demos with `./scripts/serve-demos.sh`, then
-  open them from the dashboard (the card warns when the demo server is
-  down and tells you the script to run). The linked URLs come from `GATEWAY_PUBLIC_URL`,
-  `AGENT_PUBLIC_URL` and `DEMOS_PUBLIC_URL` (unset `DEMOS_PUBLIC_URL` to
-  hide the demo links).
-- a family selector on the load form (auto/voxtral/qwen3-tts); the
-  supervisor picks the standard or vLLM-Omni runtime flags accordingly;
-- an engine selector on the load form (STT vs TTS) plus a TTS engine
-  status row; one-click catalog loads route TTS models to the TTS engine;
-
-The STT engine must run a **streaming** Voxtral variant for `/v1/stream`,
-`/v1/realtime` and batch transcription; the TTS engine must run a
-**Qwen3-TTS CustomVoice** model for `POST /v1/audio/speech`. Each engine is
-reloaded independently, so switching one never disturbs the other. Offline
-models such as `Voxtral-Mini-3B-2507` can be served by vLLM, but neither
-gateway path works with them; the catalog marks these as `offline`.
-
-The same actions are available over HTTP:
+Open <http://localhost:8101>, or use HTTP directly:
 
 ```bash
-# Show supervisor state + vLLM metrics
 curl -s http://localhost:8101/api/status | python -m json.tool
-
-# Load a model on the STT engine (partial payloads inherit defaults)
 curl -s http://localhost:8101/api/models/load \
   -H 'Content-Type: application/json' \
-  -d '{"model": "mistralai/Voxtral-Mini-4B-Realtime-Arabic"}'
-
-# Load a TTS model on the TTS engine
-curl -s http://localhost:8101/api/models/load \
-  -H 'Content-Type: application/json' \
-  -d '{"model": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice", "engine": "tts"}'
-
-# Stop the TTS engine and free its GPU share
-curl -s -X POST http://localhost:8101/api/models/unload \
-  -H 'Content-Type: application/json' \
-  -d '{"engine": "tts"}'
-
-# Restart the STT engine with its current model and arguments
-curl -s -X POST http://localhost:8101/api/models/restart
-
-# Tail the TTS engine log
-curl -s 'http://localhost:8101/api/logs?engine=tts&lines=50'
+  -d '{"model": "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice", "engine": "tts"}'
 ```
 
-Each supervisor records its last successfully loaded model in the shared
-`vllm-admin` volume (`state.json` for STT, `state-tts.json` for TTS). When
-`ADMIN_RESTORE_LAST_MODEL=true` (the default), a container restart brings
-back that model instead of the configured default. The gateway mounts the
-same volume read-only and reads `ADMIN_STATE_FILE` / `ADMIN_STATE_FILE_TTS`
-on each request, so `/v1/models`, `/v1/stream`, batch uploads and TTS follow
-an admin model switch without a restart.
-
-### Security
-
-- The dashboard binds to `127.0.0.1` by default (`ADMIN_BIND`). Set
-  `ADMIN_BIND=0.0.0.0` only behind a trusted proxy/VPN, and set `ADMIN_API_KEY`
-  whenever the dashboard is reachable from another machine.
-- `ADMIN_API_KEY` protects every `/api/*` route (`X-Admin-Key: <key>` or
-  `Authorization: Bearer <key>`). The static dashboard is always served so the
-  browser can prompt for the key; the key is kept in `sessionStorage`.
-- `SUPERVISOR_API_KEY` is an optional shared secret between the admin container
-  and the supervisor. The supervisor port `8001` is **never published**; it is
-  reachable only on the Compose network.
-- `ADMIN_ALLOWED_MODELS` is a comma-separated allow-list of model ids. Leave it
-  empty to allow any valid Hugging Face id, or set it to constrain what operators
-  can load.
-
-The supervisor accepts `POST /load`, `/unload` and `/restart`, and serves
-`GET /health`, `/ready`, `/status`, `/logs` and `/defaults`. Compose points the
-vLLM healthcheck at the supervisor's `/ready`, which proxies vLLM readiness, so
-the container stays `unhealthy` while a model is loading and reports healthy only
-when vLLM can serve requests.
+Setup, security (`ADMIN_API_KEY`, `SUPERVISOR_API_KEY`, allow-lists) and the
+dashboard tour: [Setup](https://mylonasc.github.io/vllm-voxstack-conversational/docs/setup).
+Full endpoint table: [HTTP API](https://mylonasc.github.io/vllm-voxstack-conversational/docs/http-api).
 
 ## Local development
 
-Run vLLM yourself, then start the gateway with Python 3.10+:
+`docker compose -f deploy/compose.yaml up -d --build` is the recommended
+path (correct vLLM/VLLM-Omni images, audio extras, supervisor wiring). To
+run pieces on the host instead — vLLM yourself, then the gateway with
+Python 3.10+ and `ffmpeg` on `PATH` for non-PCM uploads:
 
 ```bash
-# Terminal 1a: vLLM with Voxtral (example; adjust GPU/memory settings)
-vllm serve mistralai/Voxtral-Mini-4B-Realtime-2602 \
-  --tokenizer-mode mistral \
-  --max-model-len 8192 \
-  --kv-cache-memory-bytes 10737418240 \
-  --compilation_config '{"cudagraph_mode":"PIECEWISE"}'
-
-# Terminal 2: the gateway
+vllm serve mistralai/Voxtral-Mini-4B-Realtime-2602 --tokenizer-mode mistral
 uv venv .venv
 uv pip install --python .venv/bin/python -r deploy/requirements.txt
 .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8100
 ```
 
-Voxtral needs the audio extras that are baked into `deploy/Dockerfile.vllm`
-(`mistral-common[audio]`, `librosa`, `soxr`, recent `transformers`). If you use
-a plain vLLM image, install those packages into the vLLM environment.
-
-# Terminal 1b: vLLM-Omni with Qwen3-TTS (serves `/v1/audio/speech`)
-```bash
-vllm serve Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice \
-  --omni --trust-remote-code --port 8000
-```
-
-The Compose image is based on `vllm/vllm-omni`, which serves both families:
-Voxtral uses the standard flags, Qwen3-TTS adds `--omni
---trust-remote-code`. The supervisor picks the flags from `MODEL_FAMILY`.
-
-The gateway also needs `ffmpeg` on `PATH` for non-PCM uploads. Without it, raw
-PCM (`audio/pcm` or a `.pcm`/`.raw`/`.s16le` extension) still works.
-
-`docker compose -f deploy/compose.yaml up -d --build` is the recommended path because it builds both
-correct environments for you.
+Voxtral needs `mistral-common[audio]`, `librosa`, `soxr` (baked into
+`deploy/Dockerfile.vllm`); Qwen3-TTS needs `--omni --trust-remote-code`
+(the supervisor picks flags from `MODEL_FAMILY`).
 
 ## Configuration
 
-All gateway settings are environment variables, and the gateway reads `.env` when
-present. Docker Compose also reads `.env` for interpolation; the variables below
-are passed into the `api` container explicitly.
+Everything is environment variables (the gateway reads `.env`; Compose
+interpolates it too). The full list with defaults lives in
+[`deploy/.env.example`](deploy/.env.example):
 
-### Service
+- engines: `MODEL`/`MODEL_FAMILY`, `TTS_*`, `VLLM_*` sizing knobs;
+- gateway: `SERVICE_API_KEY`, `MAX_SESSIONS`, `MAX_AUDIO_SECONDS`, …;
+- factory: `VOXSTACK_PORT_<FAMILY>`, `VOXSTACK_HF_CACHE`, `ENGINE_BASE_URLS` ([factory docs](https://mylonasc.github.io/vllm-voxstack-conversational/docs/factory));
+- admin/supervisor: `ADMIN_*`, `SUPERVISOR_*`, timeouts, allow-lists.
 
-| Variable | Default | Description |
-| --- | --- | --- |
-| `APP_NAME` | `voxstack-api` | Service name in logs and health output |
-| `HOST` | `0.0.0.0` | Bind address used by your launcher |
-| `PORT` | `8100` | Documented service port (set the port in your launch command) |
-| `LOG_LEVEL` | `INFO` | Python log level |
-| `CORS_ORIGINS` | `*` | Comma-separated origins, or `*` |
-| `SERVICE_API_KEY` | unset | Enables API-key auth when set |
-
-### vLLM upstream
-
-| Variable | Default | Description |
-| --- | --- | --- |
-| `VLLM_BASE_URL` | `http://127.0.0.1:8000` | vLLM OpenAI server base URL |
-| `VLLM_REALTIME_PATH` | `/v1/realtime` | Realtime WebSocket path |
-| `VLLM_API_KEY` | unset | Sent to vLLM as a bearer token when set |
-| `MODEL` | `mistralai/Voxtral-Mini-4B-Realtime-2602` | Model id sent to vLLM (`VOXTRAL_MODEL` still works as an alias) |
-| `MODEL_FAMILY` | `auto` | Serving family: `auto`, `voxtral` or `qwen3-tts` |
-| `VLLM_TTS_PATH` | `/v1/audio/speech` | TTS HTTP path on the vLLM server |
-| `VLLM_TTS_BASE_URL` | unset (falls back to `VLLM_BASE_URL`) | Engine serving TTS (compose: `http://vllm-tts:8000`) |
-| `ADMIN_STATE_FILE_TTS` | unset | TTS engine state file (compose: `/cache/vllm-admin/state-tts.json`) |
-| `UPSTREAM_CONNECT_TIMEOUT` | `30` | WebSocket connect timeout (seconds) |
-| `UPSTREAM_PING_INTERVAL` | `20` | Upstream WebSocket ping interval (`0` disables) |
-| `UPSTREAM_PING_TIMEOUT` | `20` | Upstream ping timeout (`0` disables) |
-| `UPSTREAM_MAX_MESSAGE_BYTES` | `16777216` | Maximum upstream message size |
-
-### Sessions and audio
-
-| Variable | Default | Description |
-| --- | --- | --- |
-| `MAX_SESSIONS` | `4` | Concurrent realtime + batch sessions |
-| `SESSION_ACQUIRE_TIMEOUT` | `0.25` | Seconds a new session waits for a slot |
-| `SESSION_IDLE_TIMEOUT` | `0` | Close idle `/v1/stream` sessions after N seconds (`0` disables) |
-| `MAX_AUDIO_SECONDS` | `600` | Per-session/upload audio limit (`0` disables) |
-| `AUDIO_CHUNK_BYTES` | `4096` | PCM chunk size forwarded to vLLM |
-| `SAMPLE_RATE` | `16000` | Realtime input sample rate; do not change |
-
-### Batch uploads
-
-| Variable | Default | Description |
-| --- | --- | --- |
-| `MAX_UPLOAD_BYTES` | `536870912` | Maximum upload size (512 MiB) |
-| `BATCH_TIMEOUT` | `600` | Maximum time waiting for a batch result |
-| `TTS_TIMEOUT` | `300` | Maximum time waiting for TTS synthesis |
-| `FFMPEG_BIN` | `ffmpeg` | ffmpeg executable |
-
-### Compose / vLLM overrides
-
-These are read by `deploy/compose.yaml`; they are not gateway settings.
-
-| Variable | Default | Description |
-| --- | --- | --- |
-| `VLLM_BASE_IMAGE` | `vllm/vllm-omni:v0.34.0` | Unified base image for `deploy/Dockerfile.vllm` (Voxtral + Qwen3-TTS) |
-| `VLLM_MAX_MODEL_LEN` | `8192` | vLLM context length (audio + output tokens) |
-| `VLLM_KV_CACHE_MEMORY_BYTES` | `5368709120` | STT KV-cache size in bytes (5 GiB) |
-| `VLLM_GPU_MEMORY_UTILIZATION` | `0.60` | Fraction of GPU memory the STT engine may reserve |
-| `TTS_MODEL` | `Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice` | Model served by the TTS engine |
-| `TTS_MODEL_FAMILY` | `qwen3-tts` | Serving family of the TTS engine |
-| `TTS_MAX_MODEL_LEN` | `4096` | TTS engine context length |
-| `TTS_KV_CACHE_MEMORY_BYTES` | `1073741824` | TTS talker KV-cache size (1 GiB; decoder stage auto-profiles) |
-| `TTS_GPU_MEMORY_UTILIZATION` | `0.18` | GPU fraction reserved by the fused single-stage TTS engine |
-| `TTS_EXTRA_ARGS` | unset | Extra `vllm serve` flags for the TTS engine only |
-| `TTS_ADMIN_ALLOWED_MODELS` | unset | Allow-list applied to the TTS engine only |
-| `HF_TOKEN` / `HUGGING_FACE_HUB_TOKEN` | unset | Hugging Face token for model downloads |
-
-Inside Compose, `VLLM_BASE_URL` is fixed to `http://vllm:8000` so the gateway
-reaches the vLLM service. Set it to `http://127.0.0.1:8000` only when running the
-gateway directly on the host.
-
-### Factory (model selection + custom engines)
-
-| Variable | Default | Description |
-| --- | --- | --- |
-| `VOXSTACK_PORT_<FAMILY>` | unset (canonical `engines/ports.py`) | Remap one engine's host port, e.g. `VOXSTACK_PORT_GRANITE_TURBOCTC=8022`. Container ports never change. Families: `faster-whisper`, `pocket-tts`, `granite-turboctc`, `qwen3-asr`, `nemotron-streaming`, `libra-tts`, `cohere-transcribe`, `voxtral`, `qwen3-tts` |
-| `VOXSTACK_HF_CACHE` | `voxstack-hf-cache` | Shared Hugging Face weight cache for custom engines: a docker volume name or a host bind path |
-| `ENGINE_BASE_URLS` | unset (canonical localhost ports) | Gateway per-family override, e.g. `'{"granite-turboctc": "http://127.0.0.1:8022"}'` — required when an engine's host port is remapped |
-
-### Admin service
-
-These configure the `admin` container.
-
-| Variable | Default | Description |
-| --- | --- | --- |
-| `ADMIN_BIND` | `127.0.0.1` | Host interface for the dashboard (`0.0.0.0` to expose it) |
-| `ADMIN_API_KEY` | unset | Requires a key on every `/api/*` request |
-| `SUPERVISOR_URL` | `http://127.0.0.1:8001` | STT supervisor URL (Compose sets `http://vllm:8001`) |
-| `SUPERVISOR_TTS_URL` | unset | TTS supervisor URL (Compose sets `http://vllm-tts:8001`) |
-| `SUPERVISOR_API_KEY` | unset | Shared secret sent to the supervisor |
-| `VLLM_URL` | `http://127.0.0.1:8000` | STT vLLM URL for `/v1/models` and `/metrics` |
-| `VLLM_TTS_URL` | unset | TTS vLLM URL for `/v1/models` and `/metrics` |
-| `ADMIN_REQUEST_TIMEOUT` | `10` | Timeout for status/log reads (seconds) |
-| `ADMIN_CONTROL_TIMEOUT` | `90` | Timeout for load/unload/restart calls (seconds) |
-| `ADMIN_LOGS_DEFAULT_LINES` | `200` | Default log tail length |
-| `GATEWAY_PUBLIC_URL` | `http://127.0.0.1:8100` | Browser-reachable gateway URL for dashboard links |
-| `AGENT_PUBLIC_URL` | `http://127.0.0.1:8103` | Browser-reachable voice-agent URL for dashboard links |
-| `DEMOS_PUBLIC_URL` | `http://127.0.0.1:5173` | Standalone demo server URL; unset hides demo links |
-
-### vLLM supervisor
-
-These configure `apps/supervisor/supervisor.py` inside the vLLM container. Compose
-passes them from `.env`.
-
-| Variable | Default | Description |
-| --- | --- | --- |
-| `MODEL` | `mistralai/Voxtral-Mini-4B-Realtime-2602` | Initial model (`VOXTRAL_MODEL` still works as an alias) |
-| `MODEL_FAMILY` | `auto` | Initial serving family: `auto`, `voxtral` or `qwen3-tts` |
-| `VLLM_MAX_MODEL_LEN` | `8192` | Default context length |
-| `VLLM_KV_CACHE_MEMORY_BYTES` | `5368709120` | Default KV-cache size (STT, 5 GiB) |
-| `VLLM_GPU_MEMORY_UTILIZATION` | `0.60` | Default GPU memory fraction (STT) |
-| `VLLM_COMPILATION_CONFIG` | unset (Voxtral defaults to `{"cudagraph_mode":"PIECEWISE"}`, Qwen3-TTS to none) | Compilation config; `null` disables it |
-| `VLLM_EXTRA_ARGS` | unset | Extra `vllm serve` flags (shell-quoted) |
-| `VLLM_START_TIMEOUT` | `1800` | Seconds to wait for a new engine to become ready |
-| `VLLM_STOP_TIMEOUT` | `30` | Seconds to wait for the old process to exit before `SIGKILL` |
-| `ADMIN_RESTORE_LAST_MODEL` | `true` | Restore the last loaded model on container restart |
-| `ADMIN_STATE_FILE` | `/cache/vllm-admin/state.json` | Where the last model is persisted |
-| `ADMIN_ALLOWED_MODELS` | unset | Comma-separated allow-list of loadable model ids |
-| `SUPERVISOR_API_KEY` | unset | Optional control-API secret |
-| `SUPERVISOR_LOG_LINES` | `800` | Size of the in-memory log ring buffer |
-
-`ADMIN_STATE_FILE` / `ADMIN_STATE_FILE_TTS` are also read by the gateway (inside Compose) so it follows the
-supervisor's current model. It is unset when running the gateway on the host.
+Key tables are repeated on the [Setup](https://mylonasc.github.io/vllm-voxstack-conversational/docs/setup) page; GPU sizing on
+[Operations](https://mylonasc.github.io/vllm-voxstack-conversational/docs/operations).
 
 ## Authentication
 
-Set `SERVICE_API_KEY` to require a key. When it is unset, authentication is
-disabled.
-
-HTTP clients can use either header:
+Set `SERVICE_API_KEY` to require a key (unset = open). HTTP:
+`Authorization: Bearer` or `X-API-Key`. WebSockets: `?api_key=` or the
+`openai-insecure-api-key.<key>` subprotocol (browsers cannot set WS
+headers). `VLLM_API_KEY` authenticates upstream separately.
 
 ```bash
 curl -H "Authorization: Bearer $SERVICE_API_KEY" ...
-curl -H "X-API-Key: $SERVICE_API_KEY" ...
 ```
 
-WebSocket clients can use any of:
-
-- `Authorization: Bearer <key>` (non-browser clients);
-- `?api_key=<key>` in the URL;
-- the OpenAI browser convention: the subprotocol
-  `openai-insecure-api-key.<key>`.
-
-Browsers cannot set arbitrary WebSocket headers, so the subprotocol or query
-parameter is required there. The browser subprotocol is never forwarded to vLLM
-when it carries the service key. Upstream authentication is handled separately
-by `VLLM_API_KEY`.
-
-If `VLLM_API_KEY` is unset, a non-browser client that has no service key configured
-can pass a vLLM key through `openai-insecure-api-key.<vllm-key>` and the gateway
-forwards it upstream. For any public deployment, prefer setting `SERVICE_API_KEY`
-and keeping the vLLM key private.
+Details: [HTTP API](https://mylonasc.github.io/vllm-voxstack-conversational/docs/http-api).
 
 ## Protocols
 
-The audio format for both WebSocket endpoints is:
-
-- signed 16-bit little-endian PCM (`pcm_s16le`);
-- mono;
-- 16,000 samples per second;
-- no container/header (raw samples).
-
-The model itself derives partial text as audio arrives. Voxtral's default
-transcription delay is 480 ms, so expect partials to trail the speaker slightly.
-
-### `POST /v1/audio/speech` — text-to-speech
-
-Available when the engine runs a Qwen3-TTS CustomVoice model. The gateway
-forwards the JSON body to vLLM, defaults `model` to the currently served model
-and returns the upstream audio content type:
-
-```bash
-curl -s http://localhost:8100/v1/audio/speech \
-  -H "Content-Type: application/json" \
-  -d '{"input": "Hello from VoxStack.", "voice": "ryan"}' \
-  --output speech.wav
-```
-
-Add `"stream": true` to pass vLLM-Omni's SSE stream through as it is written
-instead of buffering the whole utterance. Audio then starts as soon as the
-first chunk is ready (~15 ms instead of ~0.7 s on the reference host):
-
-```bash
-curl -N http://localhost:8100/v1/audio/speech \
-  -H "Content-Type: application/json" \
-  -d '{"input": "Hello from VoxStack.", "voice": "ryan", "stream": true}'
-```
-
-Streaming responses are `text/event-stream`; each `speech.audio.delta` event
-carries base64 PCM in `audio` plus `sample_rate` and `channels`. The gateway
-also adds `Cache-Control: no-cache` and `X-Accel-Buffering: no` so proxies do
-not re-buffer the stream. Without `stream`, the response is buffered and the
-content type follows the requested `response_format` (WAV by default).
-
-The request needs `input` (the text); `voice` selects a predefined CustomVoice
-speaker and `model` overrides the served model. When a Voxtral model is loaded
-instead, this endpoint returns the upstream error (usually `404` or `400`).
-
-The 0.6B CustomVoice checkpoint ships these speakers (the engine also lists them
-at `GET /v1/audio/voices`). Use each speaker's native language in `language`
-(`Auto` is the default) for the best results:
-
-| Voice | Description | Native language |
-| --- | --- | --- |
-| `vivian` | Bright young female voice | Chinese |
-| `serena` | Warm, gentle young female voice | Chinese |
-| `uncle_fu` | Seasoned male voice, mellow timbre | Chinese |
-| `dylan` | Youthful Beijing male voice | Chinese (Beijing) |
-| `eric` | Lively Chengdu male voice | Chinese (Sichuan) |
-| `ryan` | Dynamic male voice with rhythm | English |
-| `aiden` | Sunny American male voice | English |
-| `ono_anna` | Playful Japanese female voice | Japanese |
-| `sohee` | Warm Korean female voice | Korean |
-| `default` | Model default voice | — |
-
-The model also supports German, French, Russian, Portuguese, Spanish and
-Italian via `language`.
-
-### `WS /v1/stream` — simple protocol
-
-Query parameters:
-
-| Parameter | Required | Description |
-| --- | --- | --- |
-| `model` | no | Model id; defaults to `MODEL` |
-| `language` | no | Optional ISO-639-1 hint, forwarded when supported |
-| `prompt` | no | Optional vocabulary/context hint, forwarded when supported |
-| `api_key` | no | Service key when `SERVICE_API_KEY` is set |
-
-Connection sequence:
-
-1. The server accepts the socket and sends `session.created`.
-2. The client sends audio as **binary WebSocket frames** containing raw PCM.
-3. The server forwards audio to vLLM and relays partial events.
-4. The client finishes by sending a final commit:
-   `{"type":"input_audio_buffer.commit","final":true}`.
-5. The server sends the remaining partials, then `transcription.done`, and closes.
-
-`session.created` looks like:
-
-```json
-{
-  "type": "session.created",
-  "id": "sess-...",
-  "model": "mistralai/Voxtral-Mini-4B-Realtime-2602",
-  "language": null,
-  "encoding": "pcm_s16le",
-  "sample_rate": 16000,
-  "channels": 1,
-  "max_audio_seconds": 240.0
-}
-```
-
-Transcript events mirror vLLM's realtime events:
-
-```json
-{"type": "transcription.delta", "delta": "Hello"}
-```
-
-```json
-{
-  "type": "transcription.done",
-  "text": "Hello world.",
-  "usage": {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12}
-}
-```
-
-Control messages (sent as JSON text frames):
-
-| Message | Meaning |
-| --- | --- |
-| `{"type":"input_audio_buffer.append","audio":"<base64 PCM>"}` | Send audio as base64 instead of a binary frame |
-| `{"type":"input_audio_buffer.commit","final":false}` | Forward a non-final commit |
-| `{"type":"input_audio_buffer.commit","final":true}` | End input and request the final transcript |
-| `{"type":"ping"}` | Server replies `{"type":"pong"}` |
-| `{"type":"close"}` | End input, wait for `transcription.done`, then close |
-
-Errors are reported as `{"type":"error","error":"..."}`. Common cases are
-malformed JSON, invalid base64, an unsupported event, the audio limit being
-reached, or vLLM being unavailable.
-
-To get a final transcript, send the final commit (or `close`). Simply dropping
-the TCP connection cancels the session and may not produce `transcription.done`.
-Binary and base64 audio can be mixed in one session.
-
-### `WS /v1/realtime` — OpenAI Realtime passthrough
-
-This endpoint proxies frames in both directions to vLLM. The client must speak
-vLLM's realtime protocol itself. The handshake is:
-
-1. Receive `session.created` from the server.
-2. Send `session.update` with `model` (and optionally `language`/`prompt` if your
-   vLLM build supports them).
-3. Send a non-final `input_audio_buffer.commit`.
-4. Append base64 PCM with `input_audio_buffer.append`.
-5. Send `{"type":"input_audio_buffer.commit","final":true}` and read
-   `transcription.done`.
-
-Use this endpoint when you already have an OpenAI-Realtime-compatible client and
-want to keep it. Use `/v1/stream` if you want a simpler wire format.
-
-### `POST /v1/audio/transcriptions`
-
-Multipart form fields:
-
-| Field | Required | Description |
-| --- | --- | --- |
-| `file` | yes | Audio/video file, or headerless PCM16 |
-| `model` | no | Model id; defaults to `MODEL` |
-| `language` | no | Optional language hint |
-| `prompt` | no | Optional vocabulary/context hint |
-| `response_format` | no | `json` (default), `text`, or `verbose_json` |
-
-Non-PCM uploads are decoded with ffmpeg to 16 kHz mono PCM before being streamed
-through the same realtime upstream. Raw PCM is sent directly and must have an
-even number of bytes. A `.pcm`, `.raw`, `.s16le` or `.pcm16` extension, or a
-`audio/pcm` content type, marks a raw upload. An `application/octet-stream`
-upload is treated as raw only when its filename has a raw-PCM suffix.
-
-Response formats:
-
-```json
-{"text": "Hello world."}
-```
-
-`text` returns the transcript as plain text. `verbose_json` returns:
-
-```json
-{
-  "task": "transcribe",
-  "language": "en",
-  "duration": 12.5,
-  "text": "Hello world.",
-  "model": "mistralai/Voxtral-Mini-4B-Realtime-2602",
-  "usage": {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12}
-}
-```
-
-Convert to raw PCM manually if you want to control the pipeline:
-
-```bash
-ffmpeg -i recording.mp3 -vn -ac 1 -ar 16000 -f s16le -acodec pcm_s16le recording.pcm
-curl -s http://localhost:8100/v1/audio/transcriptions \
-  -F "file=@recording.pcm;type=audio/pcm"
-```
+Wire details live in code (`app/realtime.py`, `app/main.py`); the endpoint
+reference is on the [HTTP API](https://mylonasc.github.io/vllm-voxstack-conversational/docs/http-api) page. In short:
+`WS /v1/realtime` is a transparent vLLM/OpenAI proxy; `WS /v1/stream`
+takes raw PCM16 with JSON events; `POST /v1/audio/transcriptions` takes
+file uploads (ffmpeg-converted); `POST /v1/audio/speech` synthesizes
+(Qwen3-TTS; `stream:true` relays SSE as base64 PCM).
 
 ## Examples
 
-### Browser microphone
-
-`examples/browser/index.html` is a standalone demo. It captures the microphone,
-downsamples to 16 kHz with an `AudioContext`, converts to PCM16 and streams over
-`/v1/stream` (serve it first: `./scripts/serve-demos.sh`):
-
-```bash
-./scripts/serve-demos.sh
-```
-
-### Browser text-to-speech
-
-`examples/browser/tts.html` (same server, `/tts.html`) posts the text to
-`/v1/audio/speech` and plays the returned audio with a download link. It needs
-a Qwen3-TTS model loaded; the page defaults to the 0.6B CustomVoice model.
-
-### Python microphone stream
+Browser demos (serve first: `./scripts/serve-demos.sh`, open
+<http://localhost:5173>): mic STT (`index.html`), TTS (`tts.html`), and the
+[voice agent](https://mylonasc.github.io/vllm-voxstack-conversational/docs/agent) (`agent.html`, needs `OPENAI_API_KEY` plus both
+engines). Python clients live in `examples/python/`:
 
 ```bash
 pip install sounddevice websockets
-python examples/python/mic_stream.py \
-  --url ws://localhost:8100 \
-  --api-key "$SERVICE_API_KEY"
+python examples/python/mic_stream.py --url ws://localhost:8100 --api-key "$SERVICE_API_KEY"
 ```
 
-The script streams 100 ms blocks, prints partials on one line, and finalises
-when you press Ctrl+C. `--device` selects a particular input device.
-
-`sounddevice` needs the PortAudio system library, for example
-`sudo apt-get install libportaudio2` on Debian/Ubuntu.
-
-### Python text-to-speech
-
-```bash
-pip install httpx
-python examples/python/tts_synthesize.py "Hello from VoxStack." \
-  --url http://localhost:8100 \
-  --voice ryan --output speech.wav
-```
-
-Requires a Qwen3-TTS model to be loaded (see `MODEL` above). `--model` can
-point at either CustomVoice size; the default follows the served model.
-
-### Voice agent (Pipecat)
-
-The `agent` service (port 8103) runs one Pipecat pipeline per browser
-connection: microphone audio goes to the gateway STT endpoint (Voxtral
-engine), GPT-4o (`OPENAI_MODEL`, default `gpt-4o`) generates the reply,
-and the gateway TTS endpoint (Qwen3-TTS engine) speaks it. Only the LLM
-call leaves the box; STT and TTS stay on the LAN. Turn detection uses a
-local Silero VAD model (ONNX, CPU).
-
-```bash
-./scripts/serve-demos.sh
-```
-
-Open <http://localhost:5173/agent.html>, press Talk and speak. The pages warn
-when a backend service is unreachable and tell you what to start. The agent
-needs `OPENAI_API_KEY` in `.env` plus both engines running; without a key
-`/ws` closes immediately with code 1011 and a clear message. The STT/TTS
-models follow the engines' served models unless pinned with
-`AGENT_STT_MODEL` / `AGENT_TTS_MODEL`.
-
-The agent demo has a voice dropdown listing `AGENT_TTS_VOICES` (comma-separated;
-defaults to a known-good voice — only list voices the TTS engine actually
-serves, unknown names fail synthesis). The choice is sent per connection as
-`?voice=`, so each browser tab can use a different voice without affecting
-other sessions. If the engine supports voice cloning, set
-`AGENT_VOICE_CLONING=true` and the demo additionally offers recording a
-sample, uploaded to `POST /v1/voices` and selectable as `clone:<id>`.
-
-The demo page also opens `GET /events?session=<id>` (server-sent events) with
-the same session id it passes as `/ws?session=<id>`. The agent attaches a
-Pipecat observer to each pipeline and streams turns, interim transcripts,
-streamed LLM tokens and stage states (`user_started`, `transcript`, `token`,
-`llm_start/end`, `bot_started/stopped`, throttled `audio` byte counters).
-The page renders them as a conversation transcript, a live token stream and
-a pipeline diagram whose stages light up (mic → VAD → STT → LLM → TTS →
-speaker) with their current state.
-
-### Python file transcription
-
-```bash
-pip install httpx
-python examples/python/file_transcribe.py recording.mp3 \
-  --url http://localhost:8100 \
-  --api-key "$SERVICE_API_KEY" \
-  --format verbose_json
-```
-
-Use `--raw` for headerless 16 kHz PCM16 input.
+See the [voice agent](https://mylonasc.github.io/vllm-voxstack-conversational/docs/agent) page for the pipeline, voices and
+cloning.
 
 ## Selecting models and running custom engines (factory)
 
@@ -846,227 +342,40 @@ tests cover:
 
 ## Operational notes and limits
 
-### vLLM recipe
-
-The Compose stack uses a unified local image based on
-`vllm/vllm-omni:v0.34.0` (override with `VLLM_BASE_IMAGE`) with Voxtral's
-audio dependencies and the vLLM-Omni TTS runtime. The Voxtral recipe needs:
-
-- a recent vLLM (the Voxtral realtime recipe requires vLLM 0.20.0 or newer);
-- `--tokenizer-mode mistral`;
-- `mistral-common[audio]` with its audio dependencies.
-
-The Qwen3-TTS recipe needs the Omni runtime instead: `vllm serve <model>
---omni --trust-remote-code`. The supervisor adds those flags automatically
-when `MODEL_FAMILY` is `qwen3-tts`; use `VLLM_EXTRA_ARGS` for extra TTS
-flags such as a custom `--deploy-config` stage file.
-
-Inside the container each supervisor starts `vllm serve` with these defaults
-(from `.env`), and the dashboard can override them per load. The STT engine
-serves Voxtral; the TTS engine replaces the tokenizer/compilation flags with
-`--omni --trust-remote-code` and uses its own smaller numeric defaults:
-
-```text
-# STT engine (vllm)
---max-model-len 8192
---kv-cache-memory-bytes 5368709120
---gpu-memory-utilization 0.60
---compilation_config '{"cudagraph_mode":"PIECEWISE"}'
-
-# TTS engine (vllm-tts): fused single-stage Omni deployment; the numeric
-# knobs become stage overrides on its one stage
---omni --trust-remote-code
---deploy-config .../vllm_omni/deploy/qwen3_tts_fused_single_gpu.yaml
---stage-overrides '{"0": {"max_model_len": 4096, "kv_cache_memory_bytes": 1073741824, "gpu_memory_utilization": 0.18}}'
-```
-
-`VLLM_COMPILATION_CONFIG` controls the last flag: leave it empty for the
-family default (Voxtral: the `PIECEWISE` cudagraph config shown above;
-Qwen3-TTS: no compilation flag), or set it to `null` to omit
-`--compilation_config` entirely.
-
-The `--max-model-len`/`--kv-cache-memory-bytes` values are chosen to start on a
-24 GB GPU. Raise them when you have more VRAM and need longer sessions.
-With both engines on one 24 GB card, the defaults reserve ~60% (STT) +
-~18% (fused single-stage TTS), leaving headroom for the desktop and ~2 GiB
-of other workloads. The TTS engine uses the fused single-stage Omni
-deployment (one memory pool instead of two), so the numeric knobs map
-directly onto its stage. If an engine fails to start with "less than
-desired GPU memory utilization", lower one of the fractions (or the
-KV-cache bytes) and reload just that engine from the dashboard - the other
-one keeps serving. Pass --deploy-config in TTS_EXTRA_ARGS to switch the
-TTS engine to the two-stage pipeline (its stage 1 keeps a large codec
-prefill window, so it needs substantially more VRAM).
-
-### Context length versus audio length
-
-Voxtral consumes roughly one text token per **80 ms** of audio. With the
-Compose default `--max-model-len 4096`, the whole request (audio tokens plus
-generated output tokens) fits about **5 minutes** of audio. Dense speech
-produces more output tokens, so the practical limit can be lower.
-
-The model's own maximum context is 131,072 tokens (roughly three hours), but
-serving that on one GPU needs substantially more KV-cache memory. The gateway's
-default `MAX_AUDIO_SECONDS=240` is deliberately below the Compose model limit
-so requests fail with a clear gateway error before vLLM overflows its context.
-
-If you raise the audio limit, raise `VLLM_MAX_MODEL_LEN` and the KV-cache budget
-in `deploy/compose.yaml` too.
-
-### Sessions and throughput
-
-`MAX_SESSIONS` limits concurrent realtime and batch requests at the gateway.
-Each realtime session holds one upstream WebSocket. vLLM can batch work
-internally, but one Voxtral model instance still has finite GPU memory and
-compute. Start with the default of four and tune from `/health`'s
-`active_sessions` counter and vLLM metrics.
-
-The batch endpoint also acquires a session slot, so a large upload can briefly
-reduce realtime capacity. Busy requests receive `503` after
-`SESSION_ACQUIRE_TIMEOUT`; clients should retry with backoff.
-
-### Audio handling
-
-- Streaming does not buffer whole recordings; audio is forwarded in chunks.
-- Batch uploads are written to a temporary directory, converted with ffmpeg, then
-  removed after the request.
-- `MAX_AUDIO_SECONDS` is enforced from the PCM byte count for both paths.
-- Uploads are limited by `MAX_UPLOAD_BYTES` while being written, so oversized
-  files are rejected without filling the disk.
+Single-GPU discipline (sequential engines, allocator-luck co-runs, 24 GB
+budgets), the recovery ladder, the swap procedure and the vLLM recipe/flag
+defaults: [Operations & GPU discipline](https://mylonasc.github.io/vllm-voxstack-conversational/docs/operations). Rule of thumb:
+`--max-model-len 4096` fits about 5 minutes of audio — raise it (and the
+KV-cache budget) together with `MAX_AUDIO_SECONDS`.
 
 ## Troubleshooting
 
-### `/ready` returns 503 and `/v1/stream` reports "Could not connect to vLLM"
+Full guide, organized by symptom, on the docs site:
+[Troubleshooting](https://mylonasc.github.io/vllm-voxstack-conversational/docs/troubleshooting).
 
-- Check the vLLM container: `docker compose -f deploy/compose.yaml logs vllm`.
-- Check `VLLM_BASE_URL`. Inside Compose it must be `http://vllm:8000`; from the
-  host it is `http://127.0.0.1:8000`.
-- Confirm vLLM itself is healthy: `curl http://localhost:8000/health`.
-- If vLLM was started with `--api-key`, set `VLLM_API_KEY` for the gateway.
-
-### The dashboard shows "supervisor offline"
-
-- The supervisor listens on port `8001` inside the vLLM container only. Check
-  that the `admin` and `vllm` services are on the same Compose network and that
-  `SUPERVISOR_URL` is `http://vllm:8001`.
-- If `SUPERVISOR_API_KEY` is set for the supervisor it must match the admin
-  container's value, or status/log calls return `401`.
-- Confirm the supervisor itself: `docker compose -f deploy/compose.yaml exec vllm python3 -c
-  "import urllib.request; print(urllib.request.urlopen('http://localhost:8001/health').read())"`.
-
-### A load from the dashboard fails or times out
-
-- A load stops the old engine and then cold-starts the new one, which can take
-  several minutes. Increase `ADMIN_CONTROL_TIMEOUT`/`VLLM_START_TIMEOUT` for slow
-  disks or large models.
-- Check the live vLLM log panel (or `docker compose -f deploy/compose.yaml logs vllm`). Invalid model
-  ids, gated models without `HF_TOKEN`, and out-of-memory errors all appear there.
-- `ADMIN_ALLOWED_MODELS` rejects any model not in the list when it is set.
-- After a successful load the gateway follows the new model automatically; if you
-  run the gateway outside Compose, set `ADMIN_STATE_FILE` to the supervisor's
-  state file or update `MODEL` yourself.
-
-### vLLM exits with CUDA out-of-memory
-
-- Lower `VLLM_GPU_MEMORY_UTILIZATION` (for example `0.85`), then
-  `VLLM_MAX_MODEL_LEN` (for example `4096`) or `VLLM_KV_CACHE_MEMORY_BYTES`.
-- Stop other GPU workloads, including WhisperX, a local LLM server or another
-  vLLM instance. Check with `nvidia-smi`.
-- The first startup also downloads and compiles; allow several minutes.
-
-### Model download fails or is very slow
-
-- Set `HF_TOKEN` (or `HUGGING_FACE_HUB_TOKEN`) in `.env`.
-- Check disk space for the `hf-cache` volume.
-- Verify outbound network access to Hugging Face.
-
-### `ffmpeg could not decode the upload`
-
-- Confirm the file has an audio track and is not corrupt.
-- Upload raw PCM instead (`audio/pcm` or a `.pcm` file).
-- Install ffmpeg on the host if running the gateway outside Docker.
-
-### Browser microphone does not start
-
-- `getUserMedia` requires `https://` or `http://localhost`.
-- Grant microphone permission in the browser.
-- Do not open `index.html` through `file://`; serve the directory over HTTP.
-
-### `401 Invalid or missing API key`
-
-- Send `Authorization: Bearer <key>` or `X-API-Key: <key>` for HTTP.
-- For WebSockets use `?api_key=<key>` or the
-  `openai-insecure-api-key.<key>` subprotocol.
-- Remember that `openai-insecure-api-key` carries the **service** key when
-  `SERVICE_API_KEY` is set.
-
-### `503 Too many active transcription sessions`
-
-- Raise `MAX_SESSIONS` if the GPU has headroom, or retry after a short delay.
-- Check `/health` for the current `active_sessions` count.
-
-### `504 Timed out while talking to vLLM`
-
-- Long files need a larger `BATCH_TIMEOUT`.
-- Check vLLM logs for queuing, context overflow (`max-model-len`) or GPU errors.
-- Lower `MAX_AUDIO_SECONDS` so oversized requests fail fast with `400`.
-
-### No final transcript after a stream ends
-
-- Send `{"type":"input_audio_buffer.commit","final":true}` or
-  `{"type":"close"}`, then keep reading until `transcription.done`.
-- If the audio limit is reached, the server sends an `error` and finalises
-  automatically.
-- If vLLM disconnects, the gateway sends an `error` event.
+| Symptom | Fix pointer |
+| --- | --- |
+| TTS `OutOfMemoryError` / supervisor phase `error` | [Recovery ladder](https://mylonasc.github.io/vllm-voxstack-conversational/docs/operations#oom-diagnosis--recovery-ladder): `compose down`, baseline check, fresh `up -d` |
+| Dashboard load fails or times out | Cold start takes minutes; check vLLM logs, `HF_TOKEN`, `ADMIN_ALLOWED_MODELS` |
+| `/ready` 503 / "Could not connect to vLLM" | Check container logs, `VLLM_BASE_URL`, `:8000/health`, `VLLM_API_KEY` |
+| `401 Invalid or missing API key` | `Authorization: Bearer` / `X-API-Key`; WS uses `?api_key=` |
+| `ffmpeg could not decode` | Verify audio track; upload raw PCM; install ffmpeg outside Docker |
+| Browser mic dead | Needs `https`/`localhost`, granted permission, HTTP (never `file://`) |
 
 ## Repository layout
 
 ```text
-app/                 FastAPI service
-  config.py          environment-backed settings
-  auth.py            HTTP/WebSocket authentication
-  upstream.py        vLLM realtime WebSocket client
-  realtime.py        /v1/realtime and /v1/stream handlers
-  batch.py           file transcription through the realtime upstream
-  audio.py           upload storage and ffmpeg conversion
-  main.py            app factory, routes and lifespan
-apps/admin/          admin dashboard service (separate container)
-  main.py            status aggregation and control forwarding
-  metrics.py         Prometheus parser / vLLM metric summary
-  catalog.py         curated multi-model catalog (Voxtral + Qwen3-TTS)
-  config.py          admin settings
-  static/            vanilla HTML/CSS/JS dashboard
-agent/               Pipecat voice-agent service (port 8103)
-  pipeline.py        per-connection STT → LLM → TTS pipeline
-  services.py        gateway-backed STT/TTS Pipecat services
-  config.py          agent settings (models, voices, prompt)
-factory/             model selection + service orchestration (stdlib-only)
-                     catalog, controller, runtimes, services/, compose gen,
-                     admin bridge, CLI — see the factory docs site page
-apps/supervisor/     stdlib-only process supervisor (inside the vLLM container)
-  supervisor.py      owns `vllm serve`, control API on port 8001
-engines/             custom engine images (Dockerfile + server + capability.json)
-  ports.py           single source of truth for every port
-  harness/           shared FastAPI serving layer for custom engines
-tests/               fake-vLLM, fake-supervisor integration tests
-examples/python/     microphone and file clients
-examples/browser/    standalone browser demos (STT, TTS, voice agent)
-scripts/             serve-demos.sh + factory_e2e_matrix.py (sequential e2e)
-deploy/              serving setup (run `docker compose -f deploy/compose.yaml up`)
-  compose.yaml       vLLM + vLLM-TTS + API + admin stack
-  Dockerfile         API image (includes ffmpeg)
-  Dockerfile.vllm    unified vLLM-Omni image + supervisor (Voxtral + Qwen3-TTS)
-  Dockerfile.admin   lightweight admin controller image
-  Dockerfile.agent   Pipecat voice-agent image
-  requirements*.txt  per-service Python dependencies
-  .env.example       copy to `.env` at the repo root to configure the stack
-spikes/              time-boxed experiments (question, harness, results); never
-                     imported by serving code — see spikes/README.md
-docs/                architecture maps (stack, engines, factory setup-time,
-                     runtime voice loop) — rendered on the docs site
-.opencode/skills/voxstack-e2e/  setup + debug skill (workflows, playbook)
+app/         FastAPI gateway (STT/TTS/realtime/batch, OpenAI-compatible)
+apps/admin/  dashboard service (status, catalog, load/unload/restart)
+apps/agent/  Pipecat voice-agent service (port 8103)
+factory/     model selection + service orchestration (stdlib-only)
+apps/supervisor/  stdlib-only vLLM process supervisor (in-container entrypoint)
+engines/     custom engine images + shared harness (ports in engines/ports.py)
+tests/       fake-vLLM / fake-supervisor integration tests
+examples/    browser demos + python clients
+scripts/     serve-demos.sh, factory_e2e_matrix.py, update_badges.sh
+deploy/      compose stack, Dockerfiles, requirements, .env.example
+spikes/      time-boxed experiments (never imported by serving code)
+docs/        architecture SVGs (single-sourced to the docs site), contracts
 ```
 
-The `speech_transcription` entry in this directory is a symlink to the original
-reference application used to develop the recipe. It is not modified by this
-service.
