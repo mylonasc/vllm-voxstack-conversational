@@ -936,88 +936,17 @@ reduce realtime capacity. Busy requests receive `503` after
 
 ## Troubleshooting
 
-### `/ready` returns 503 and `/v1/stream` reports "Could not connect to vLLM"
+Full guide, organized by symptom, on the docs site:
+[Troubleshooting](https://mylonasc.github.io/vllm-voxstack-conversational/docs/troubleshooting).
 
-- Check the vLLM container: `docker compose -f deploy/compose.yaml logs vllm`.
-- Check `VLLM_BASE_URL`. Inside Compose it must be `http://vllm:8000`; from the
-  host it is `http://127.0.0.1:8000`.
-- Confirm vLLM itself is healthy: `curl http://localhost:8000/health`.
-- If vLLM was started with `--api-key`, set `VLLM_API_KEY` for the gateway.
-
-### The dashboard shows "supervisor offline"
-
-- The supervisor listens on port `8001` inside the vLLM container only. Check
-  that the `admin` and `vllm` services are on the same Compose network and that
-  `SUPERVISOR_URL` is `http://vllm:8001`.
-- If `SUPERVISOR_API_KEY` is set for the supervisor it must match the admin
-  container's value, or status/log calls return `401`.
-- Confirm the supervisor itself: `docker compose -f deploy/compose.yaml exec vllm python3 -c
-  "import urllib.request; print(urllib.request.urlopen('http://localhost:8001/health').read())"`.
-
-### A load from the dashboard fails or times out
-
-- A load stops the old engine and then cold-starts the new one, which can take
-  several minutes. Increase `ADMIN_CONTROL_TIMEOUT`/`VLLM_START_TIMEOUT` for slow
-  disks or large models.
-- Check the live vLLM log panel (or `docker compose -f deploy/compose.yaml logs vllm`). Invalid model
-  ids, gated models without `HF_TOKEN`, and out-of-memory errors all appear there.
-- `ADMIN_ALLOWED_MODELS` rejects any model not in the list when it is set.
-- After a successful load the gateway follows the new model automatically; if you
-  run the gateway outside Compose, set `ADMIN_STATE_FILE` to the supervisor's
-  state file or update `MODEL` yourself.
-
-### vLLM exits with CUDA out-of-memory
-
-- Lower `VLLM_GPU_MEMORY_UTILIZATION` (for example `0.85`), then
-  `VLLM_MAX_MODEL_LEN` (for example `4096`) or `VLLM_KV_CACHE_MEMORY_BYTES`.
-- Stop other GPU workloads, including WhisperX, a local LLM server or another
-  vLLM instance. Check with `nvidia-smi`.
-- The first startup also downloads and compiles; allow several minutes.
-
-### Model download fails or is very slow
-
-- Set `HF_TOKEN` (or `HUGGING_FACE_HUB_TOKEN`) in `.env`.
-- Check disk space for the `hf-cache` volume.
-- Verify outbound network access to Hugging Face.
-
-### `ffmpeg could not decode the upload`
-
-- Confirm the file has an audio track and is not corrupt.
-- Upload raw PCM instead (`audio/pcm` or a `.pcm` file).
-- Install ffmpeg on the host if running the gateway outside Docker.
-
-### Browser microphone does not start
-
-- `getUserMedia` requires `https://` or `http://localhost`.
-- Grant microphone permission in the browser.
-- Do not open `index.html` through `file://`; serve the directory over HTTP.
-
-### `401 Invalid or missing API key`
-
-- Send `Authorization: Bearer <key>` or `X-API-Key: <key>` for HTTP.
-- For WebSockets use `?api_key=<key>` or the
-  `openai-insecure-api-key.<key>` subprotocol.
-- Remember that `openai-insecure-api-key` carries the **service** key when
-  `SERVICE_API_KEY` is set.
-
-### `503 Too many active transcription sessions`
-
-- Raise `MAX_SESSIONS` if the GPU has headroom, or retry after a short delay.
-- Check `/health` for the current `active_sessions` count.
-
-### `504 Timed out while talking to vLLM`
-
-- Long files need a larger `BATCH_TIMEOUT`.
-- Check vLLM logs for queuing, context overflow (`max-model-len`) or GPU errors.
-- Lower `MAX_AUDIO_SECONDS` so oversized requests fail fast with `400`.
-
-### No final transcript after a stream ends
-
-- Send `{"type":"input_audio_buffer.commit","final":true}` or
-  `{"type":"close"}`, then keep reading until `transcription.done`.
-- If the audio limit is reached, the server sends an `error` and finalises
-  automatically.
-- If vLLM disconnects, the gateway sends an `error` event.
+| Symptom | Fix pointer |
+| --- | --- |
+| TTS `OutOfMemoryError` / supervisor phase `error` | [Recovery ladder](https://mylonasc.github.io/vllm-voxstack-conversational/docs/operations#oom-diagnosis--recovery-ladder): `compose down`, baseline check, fresh `up -d` |
+| Dashboard load fails or times out | Cold start takes minutes; check vLLM logs, `HF_TOKEN`, `ADMIN_ALLOWED_MODELS` |
+| `/ready` 503 / "Could not connect to vLLM" | Check container logs, `VLLM_BASE_URL`, `:8000/health`, `VLLM_API_KEY` |
+| `401 Invalid or missing API key` | `Authorization: Bearer` / `X-API-Key`; WS uses `?api_key=` |
+| `ffmpeg could not decode` | Verify audio track; upload raw PCM; install ffmpeg outside Docker |
+| Browser mic dead | Needs `https`/`localhost`, granted permission, HTTP (never `file://`) |
 
 ## Repository layout
 

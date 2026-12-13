@@ -25,6 +25,7 @@ const sidebars = {
       ],
     },
     "agent",
+    "troubleshooting",
     {
       type: "category",
       label: "Spikes",
