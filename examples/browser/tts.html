@@ -104,10 +104,12 @@
       <div id="backend-warning" class="backend-warning" role="alert" hidden></div>
       <h1>VoxStack TTS demo</h1>
       <p class="lede">
-        Sends text to <code>POST /v1/audio/speech</code> and plays the returned
-        audio. Streaming mode plays the first chunk as soon as it arrives;
-        buffered mode waits for the whole WAV. Requires a Qwen3-TTS model to be
-        loaded. For speech-to-text, see the
+        Sends text to <code>POST /v1/audio/speech</code> (resident Qwen) or
+        <code>POST /engines/{family}/v1/audio/speech</code> (custom engines)
+        and plays the returned audio. Streaming mode plays the first chunk as
+        soon as it arrives; buffered mode waits for the whole WAV. Pick the
+        engine above — custom engines use the same request shape, no
+        per-engine code. For speech-to-text, see the
         <a href="/index.html">realtime demo</a>. For the full pipeline, see the
         <a href="/agent.html">voice agent demo</a>; engines are managed in the
         <a href="http://localhost:8101/">admin dashboard</a>.
@@ -120,23 +122,27 @@
             <input id="url" value="http://localhost:8100" />
           </label>
           <label>
+            Engine (from GET /engines)
+            <select id="engine">
+              <option value="qwen3-tts" selected>qwen3-tts (resident)</option>
+            </select>
+          </label>
+          <label>
             Model (blank = served model)
             <input id="model" value="Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice" />
           </label>
           <label>
-            Voice
-            <select id="voice">
-              <option value="ryan" data-language="English" selected>Ryan — dynamic male (English)</option>
-              <option value="aiden" data-language="English">Aiden — sunny American male (English)</option>
-              <option value="vivian" data-language="Chinese">Vivian — bright young female (Chinese)</option>
-              <option value="serena" data-language="Chinese">Serena — warm, gentle female (Chinese)</option>
-              <option value="uncle_fu" data-language="Chinese">Uncle Fu — seasoned, mellow male (Chinese)</option>
-              <option value="dylan" data-language="Chinese">Dylan — youthful Beijing male (Chinese)</option>
-              <option value="eric" data-language="Chinese">Eric — lively Chengdu male (Chinese)</option>
-              <option value="ono_anna" data-language="Japanese">Ono Anna — playful female (Japanese)</option>
-              <option value="sohee" data-language="Korean">Sohee — warm female (Korean)</option>
-              <option value="default" data-language="Auto">Default — model default</option>
-            </select>
+            Voice (engine catalog name)
+            <input id="voice" list="voice-list" value="ryan" />
+            <datalist id="voice-list">
+              <option value="ryan"></option>
+              <option value="aiden"></option>
+              <option value="vivian"></option>
+              <option value="serena"></option>
+              <option value="dylan"></option>
+              <option value="eric"></option>
+              <option value="sohee"></option>
+            </datalist>
           </label>
           <label>
             Language
@@ -236,6 +242,43 @@
         } finally {
           clearTimeout(timer);
         }
+      }
+
+      async function loadEngines() {
+        // TTS engines from GET /engines; no per-engine code paths.
+        const base = ($("url").value || "").trim().replace(/\/+$/, "");
+        const apiKey = $("apiKey").value.trim();
+        const headers = apiKey ? { Authorization: "Bearer " + apiKey } : {};
+        try {
+          const response = await fetch(base + "/engines", { headers });
+          if (!response.ok) return;
+          const payload = await response.json();
+          const tts = (payload.data || []).filter((e) => e.role === "tts");
+          if (!tts.length) return;
+          const select = $("engine");
+          const current = select.value;
+          select.textContent = "";
+          for (const entry of tts) {
+            const option = document.createElement("option");
+            option.value = entry.id;
+            option.textContent = entry.id + (entry.model ? " — " + entry.model : "");
+            if (entry.id === "qwen3-tts") option.textContent += " (resident)";
+            select.appendChild(option);
+          }
+          if ([...select.options].some((o) => o.value === current)) {
+            select.value = current;
+          }
+        } catch {
+          /* keep the resident default when discovery fails */
+        }
+      }
+
+      function speechPath() {
+        // Resident Qwen uses the canonical route; customs go through the
+        // /engines proxy (same request shape, no per-engine branches).
+        return $("engine").value === "qwen3-tts"
+          ? "/v1/audio/speech"
+          : "/engines/" + encodeURIComponent($("engine").value) + "/v1/audio/speech";
       }
 
       function stopPlayback() {
@@ -373,7 +416,7 @@
         nextStart = audioCtx.currentTime + 0.05;
 
         body.stream = true;
-        const response = await fetch(base + "/v1/audio/speech", {
+        const response = await fetch(base + speechPath(), {
           method: "POST",
           headers,
           body: JSON.stringify(body),
@@ -462,7 +505,7 @@
       }
 
       async function bufferedSpeech(base, body, headers) {
-        const response = await fetch(base + "/v1/audio/speech", {
+        const response = await fetch(base + speechPath(), {
           method: "POST",
           headers,
           body: JSON.stringify(body),
@@ -515,16 +558,11 @@
         }
       }
 
-      // Match the language to the speaker's native language; "Auto" lets the
-      // model detect it instead.
-      $("voice").addEventListener("change", () => {
-        const option = $("voice").selectedOptions[0];
-        $("language").value = option?.dataset.language || "Auto";
-      });
-
       $("speak").addEventListener("click", synthesize);
-      $("url").addEventListener("change", checkBackend);
+      $("url").addEventListener("change", () => { checkBackend(); loadEngines(); });
+      $("apiKey").addEventListener("change", loadEngines);
       checkBackend();
+      loadEngines();
     </script>
   </body>
 </html>

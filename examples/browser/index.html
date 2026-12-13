@@ -137,6 +137,12 @@
             <input id="url" value="http://localhost:8100" />
           </label>
           <label>
+            Engine (from GET /engines)
+            <select id="engine">
+              <option value="voxtral" selected>voxtral (resident realtime)</option>
+            </select>
+          </label>
+          <label>
             Model
             <input id="model" value="mistralai/Voxtral-Mini-4B-Realtime-2602" />
           </label>
@@ -148,10 +154,15 @@
             Language (optional)
             <input id="language" placeholder="en, fr, de, ..." />
           </label>
+          <label id="file-label" hidden>
+            WAV file (batch engines)
+            <input id="file" type="file" accept="audio/wav,audio/*" />
+          </label>
         </div>
         <div class="actions">
           <button id="start">Start</button>
           <button id="stop" class="secondary" disabled>Stop</button>
+          <button id="upload" class="secondary" hidden>Transcribe file</button>
           <span id="status" class="status">Idle</span>
         </div>
         <p class="note">
@@ -229,6 +240,81 @@
           banner.hidden = false;
         } finally {
           clearTimeout(timer);
+        }
+      }
+
+      async function loadEngines() {
+        // Populate the engine picker from GET /engines (role==stt). No
+        // per-engine code: the picker lists whatever the gateway reports.
+        const base = ($("url").value || "").trim().replace(/\/+$/, "");
+        const apiKey = $("apiKey").value.trim();
+        const headers = apiKey ? { Authorization: "Bearer " + apiKey } : {};
+        try {
+          const response = await fetch(base + "/engines", { headers });
+          if (!response.ok) return;
+          const payload = await response.json();
+          const stt = (payload.data || []).filter((e) => e.role === "stt");
+          if (!stt.length) return;
+          const select = $("engine");
+          const current = select.value;
+          select.textContent = "";
+          for (const entry of stt) {
+            const option = document.createElement("option");
+            option.value = entry.id;
+            option.textContent = entry.id + (entry.model ? " — " + entry.model : "");
+            if (entry.id === "voxtral") option.textContent += " (resident realtime)";
+            select.appendChild(option);
+          }
+          if ([...select.options].some((o) => o.value === current)) {
+            select.value = current;
+          }
+          updateEngineMode();
+        } catch {
+          /* keep the resident default when discovery fails */
+        }
+      }
+
+      function updateEngineMode() {
+        // Live mic only works on the resident realtime engine; batch
+        // engines take a WAV file via the /engines proxy.
+        const custom = $("engine").value !== "voxtral";
+        $("file-label").hidden = !custom;
+        $("upload").hidden = !custom;
+        $("start").disabled = custom;
+        if (custom) stop(true);
+      }
+
+      async function transcribeFile() {
+        const base = $("url").value.trim().replace(/\/+$/, "");
+        const family = $("engine").value;
+        const apiKey = $("apiKey").value.trim();
+        const file = $("file").files[0];
+        if (!file) {
+          setStatus("Pick a WAV file first", "error");
+          return;
+        }
+        const form = new FormData();
+        form.append("file", file, file.name);
+        const model = $("model").value.trim();
+        if (model) form.append("model", model);
+        const language = $("language").value.trim();
+        if (language) form.append("language", language);
+        const headers = apiKey ? { Authorization: "Bearer " + apiKey } : {};
+        setStatus("Transcribing");
+        try {
+          const response = await fetch(
+            base + "/engines/" + encodeURIComponent(family) + "/v1/audio/transcriptions",
+            { method: "POST", headers, body: form },
+          );
+          if (!response.ok) throw new Error(await response.text());
+          const payload = await response.json();
+          finalText += (payload.text || "") + "\n";
+          render();
+          pushEvent("transcription.done via " + family);
+          setStatus("Done", "live");
+        } catch (error) {
+          setStatus("Error", "error");
+          pushEvent("error: " + (error.message || String(error)));
         }
       }
 
@@ -426,12 +512,16 @@
         audioContext = null;
         socket = null;
         stopping = false;
-        $("start").disabled = false;
+        $("start").disabled = $("engine").value !== "voxtral";
         $("stop").disabled = true;
       }
 
-      $("url").addEventListener("change", checkBackend);
+      $("url").addEventListener("change", () => { checkBackend(); loadEngines(); });
+      $("apiKey").addEventListener("change", loadEngines);
+      $("engine").addEventListener("change", updateEngineMode);
+      $("upload").addEventListener("click", transcribeFile);
       checkBackend();
+      loadEngines();
       $("start").addEventListener("click", start);
       $("stop").addEventListener("click", () => stop(false));
     </script>
