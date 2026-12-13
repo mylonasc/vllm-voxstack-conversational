@@ -104,6 +104,20 @@ python -m pytest --cov=app --cov=apps --cov=factory --cov-report=term --cov-fail
 The lightweight README badge omits `apps.agent` so it can be refreshed in a
 local environment without Pipecat.
 
+## Merge gates: Code Quality and coverage
+
+The `protect-default` ruleset blocks merging on two GitHub-side gates:
+
+- **Require code quality results** (severity: errors) — needs GitHub Code
+  Quality enabled on the repo. One-time owner step: Settings → Code
+  security → Code Quality → Enable code quality. PRs then get automatic
+  CodeQL analysis; the upload step below fails loudly until this is done
+  so nobody merges blind.
+- **Restrict code coverage** (minimum 85) — needs the Cobertura report the
+  CI test job uploads via `actions/upload-code-coverage@v1`. The rule reads
+  already-uploaded data, so the `test` job itself is the ordering guarantee:
+  no green `test` run, no merge.
+
 ## CPU app image smoke test
 
 ```bash
