@@ -98,4 +98,5 @@ behind a trusted proxy/VPN, and set `ADMIN_API_KEY` if you expose it.
 The base stack serves one fixed model pair. To run any other STT/TTS
 combination or the custom harness engines (one container each, GPU-safe
 sequencing, shared weight cache), see [Model selection &
-custom engines](./factory).
+custom engines](./factory). For VRAM budgets, co-run rules and OOM
+recovery, see [Operations & GPU discipline](./operations).
