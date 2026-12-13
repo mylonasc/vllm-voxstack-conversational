@@ -97,4 +97,4 @@ python -m factory tui [--state-path PATH] [--refresh SECONDS]
 Interactive service console (needs a terminal): live engine + compose-stack
 status, start/stop/restart with device and model choice, log viewer,
 selection editing with plan preview and override writer. `q` quits,
-`1/2/3` switch tabs, `?` is inline in the footer. No terminal → exit 2.
+`1/2/3/4` switch between STT, TTS, Stack and Config. No terminal → exit 2.

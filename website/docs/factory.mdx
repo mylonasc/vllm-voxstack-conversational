@@ -38,12 +38,14 @@ A curses console over the same control planes: the **STT** and **TTS**
 tabs show custom-harness families by role with live running/health/ready/
 model state and image presence (`IMG` column: `ok`/`--`), and
 start/stop/restart them (device + model variant selectable via `d`/`m`;
-`s` offers to build the image first when missing, `b` builds it, `o`
+`s` offers to build and start when the image is missing, `b` builds it, `o`
 shows the last build log, `l` tails container logs, `w` waits for ready).
 Compose-managed custom engines (from override files) appear in the
 **Stack** tab alongside the known compose services (`vllm`, `vllm-tts`,
-`api`, `admin`, `agent`) in whatever project they run under, with
-up/stop/restart/down plus logs. The **Config** tab edits the STT/TTS/LLM
+`api`, `admin`, `agent`) for projects using this checkout's base Compose
+file. Stopped containers stay visible. Start, stop, restart and logs target
+the selected container; creating a missing service can start dependencies.
+`D` brings down the selected project after confirmation. The **Config** tab edits the STT/TTS/LLM
 selection and devices, saves the desired-state file, previews the plan,
 and writes the compose override. Needs an interactive terminal.
 

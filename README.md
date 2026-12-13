@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="https://github.com/mylonasc/vllm-voxstack-conversational/actions/workflows/ci.yml"><img src="https://github.com/mylonasc/vllm-voxstack-conversational/actions/workflows/ci.yml/badge.svg" alt="CI"/></a>
-  <a href="docs/coverage.svg"><img src="docs/coverage.svg" alt="coverage: 80%"/></a>
+  <a href="docs/coverage.svg"><img src="docs/coverage.svg" alt="coverage: 86%"/></a>
   <a href="docs/typing.svg"><img src="docs/typing.svg" alt="typing: 95%"/></a>
 </p>
 

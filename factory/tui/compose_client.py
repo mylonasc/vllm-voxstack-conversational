@@ -1,297 +1,148 @@
-"""Compose-stack inspection and control (TUI backend): stdlib-only.
-
-Wraps the ``docker`` CLI via an injectable runner (same style as
-``factory.services.docker``): every method never raises, returning plain
-data or ``{"ok": False, "error": ...}`` dicts instead.
-
-Two responsibilities:
-
-* *Discovery* — which of the known stack services
-  (``vllm``, ``vllm-tts``, ``api``, ``admin``, ``agent``) are running, in
-  any compose project. Discovery reads ``docker ps`` and matches the
-  stack images (``voxstack-*:local``), then resolves project + config
-  files from ``docker inspect`` labels, so no project name is assumed.
-* *Control* — ``stop`` / ``start`` / ``restart`` / ``up`` / ``down`` /
-  ``logs`` through ``docker compose -p <project> -f <files...>`` (or
-  plain ``docker logs`` for log tails, which needs no project).
-"""
+"""Discover this checkout's Compose services and act on the selected target."""
 
 from __future__ import annotations
 
 import json
 import subprocess
-from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
-Runner = object  # callable[[Sequence[str]], CompletedProcess-like]; typed loosely on use
-
-
 STACK_SERVICES = ("vllm", "vllm-tts", "api", "admin", "agent")
-
-STACK_IMAGES = (
-    "voxstack-vllm:local",
-    "voxstack-api:local",
-    "voxstack-admin:local",
-    "voxstack-agent:local",
-)
-
 _DEFAULT_PROJECT = "voxstack-local"
-
-
-def _repo_root() -> Path:
-    return Path(__file__).resolve().parent.parent.parent
-
-
-def _default_files() -> list[str]:
-    return [str(_repo_root() / "deploy" / "compose.yaml")]
-
-
-def _default_runner(cmd: Sequence[str]):  # type: ignore[no-untyped-def]
-    return subprocess.run(list(cmd), check=True, capture_output=True, text=True)
+_LABEL = "com.docker.compose."
 
 
 @dataclass(frozen=True)
 class StackService:
-    """One known stack service and the container backing it (if any)."""
-
     service: str
-    container: str | None
-    project: str | None
-    image: str | None
-    state: str  # "running" | "exited" | ... | "missing"
-    status: str
-    health: str  # "healthy" | "unhealthy" | "starting" | "unknown"
-    config_files: tuple[str, ...] = field(default_factory=tuple)
+    project: str
+    config_files: tuple[str, ...]
+    state: str = "missing"
+    container: str | None = None
+    container_id: str | None = None
+    health: str = "unknown"
+    env_files: tuple[str, ...] = ()
+    working_dir: str | None = None
+
+    @property
+    def target(self) -> str:
+        return f"{self.project}/{self.service}"
 
 
-def _parse_ps_line(line: str) -> dict | None:
-    try:
-        payload = json.loads(line)
-    except ValueError:
-        return None
-    if not isinstance(payload, dict):
-        return None
-    return payload
-
-
-def _is_candidate_image(image: str, extra: tuple[str, ...]) -> bool:
-    if image in STACK_IMAGES:
-        return True
-    if not extra:
-        return False
-    repo = image.split(":")[0]
-    return repo.startswith("voxstack-") or repo in {f"engines/{s}" for s in extra}
-
-
-def _health_from_status(status: str) -> str:
-    text = str(status or "")
-    if "(healthy)" in text:
-        return "healthy"
-    if "(unhealthy)" in text:
-        return "unhealthy"
-    if "(health: starting)" in text or "health: starting" in text:
-        return "starting"
-    return "unknown"
+def _default_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+    timeout = 600 if cmd[1] in {"compose", "stop", "restart"} else 10
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
 
 
 class ComposeClient:
-    """Inspect and control the compose stack; never raises."""
-
-    def __init__(self, runner=None, repo_root: str | Path | None = None,
-                 extra_services: Sequence[str] | None = None) -> None:  # type: ignore[no-untyped-def]
+    def __init__(self, runner=None, repo_root=None, extra_services=()) -> None:
         self._runner = runner if runner is not None else _default_runner
-        self._repo_root = Path(repo_root) if repo_root is not None else _repo_root()
-        # Custom-harness families are also stack citizens when compose
-        # manages them (<project>-<family>-1 containers from override
-        # files); they appear only when detected, never as missing rows.
-        self._extra = tuple(extra_services or ())
+        root = Path(repo_root) if repo_root is not None else Path(__file__).resolve().parents[2]
+        self._base_file = str((root / "deploy" / "compose.yaml").resolve())
+        self._services = (*STACK_SERVICES, *(extra_services or ()))
 
-    # -- discovery ------------------------------------------------------
-    def _run(self, cmd: list[str]):  # type: ignore[no-untyped-def]
-        try:
-            result = self._runner(cmd)
-        except FileNotFoundError as exc:
-            raise RuntimeError(f"docker not found: {exc}") from exc
-        except Exception as exc:
-            raise RuntimeError(str(exc)) from exc
-        if getattr(result, "returncode", 0) not in (0, None):
-            detail = str(
-                getattr(result, "stderr", "") or getattr(result, "stdout", "")
-            ).strip()
-            raise RuntimeError(detail or "docker command failed")
+    def _run(self, cmd: list[str]) -> subprocess.CompletedProcess[str]:
+        result = self._runner(cmd)
+        if result.returncode:
+            raise RuntimeError(result.stderr.strip() or result.stdout.strip() or "Docker failed")
         return result
 
     def list_stack(self) -> list[StackService]:
-        """Return one row per known stack service; ``[]`` when docker is down."""
-        try:
-            result = self._run(["docker", "ps", "--format", "json"])
-        except Exception:
-            return [self._missing(service) for service in STACK_SERVICES]
-        candidates: dict[str, dict] = {}
-        for raw in str(getattr(result, "stdout", "") or "").splitlines():
-            entry = _parse_ps_line(raw)
-            if entry is None:
-                continue
-            image = str(entry.get("Image") or "")
-            if not _is_candidate_image(image, self._extra):
-                continue
-            names = entry.get("Names") or entry.get("Name") or ""
-            name = str(names).split(",")[0].strip()
-            if name:
-                candidates[name] = entry
-        if not candidates:
-            return [self._missing(service) for service in STACK_SERVICES]
-        try:
-            inspected = self._run(["docker", "inspect", *sorted(candidates)])
-            items = json.loads(str(getattr(inspected, "stdout", "") or "[]"))
-        except Exception:
-            items = []
-        by_name = {str(i.get("Name", "")).lstrip("/"): i for i in items if isinstance(i, dict)}
+        """Include stopped services; errors propagate so unknown isn't shown as down."""
+        ids = self._run([
+            "docker", "ps", "-aq", "--filter", f"label={_LABEL}project",
+        ]).stdout.split()
+        items = json.loads(self._run(["docker", "container", "inspect", *ids]).stdout) if ids else []
         rows: list[StackService] = []
-        seen: set[str] = set()
-        for name, item in by_name.items():
+        for item in items:
             labels = item.get("Config", {}).get("Labels") or {}
-            if not isinstance(labels, dict):
-                labels = {}
-            service = str(labels.get("com.docker.compose.service") or "")
-            if service not in STACK_SERVICES and service not in self._extra:
+            service = labels.get(_LABEL + "service")
+            project = labels.get(_LABEL + "project")
+            if service not in self._services or not project:
                 continue
-            seen.add(service)
-            state = item.get("State", {}) or {}
-            health = (state.get("Health") or {}).get("Status") or ""
-            files = str(labels.get("com.docker.compose.project.config_files") or "")
-            rows.append(
-                StackService(
-                    service=service,
-                    container=name,
-                    project=str(labels.get("com.docker.compose.project") or "") or None,
-                    image=str(item.get("Config", {}).get("Image") or "") or None,
-                    state=str(state.get("Status") or "unknown"),
-                    status=f"{state.get('Status') or '?'} ({name})",
-                    health=str(health or _health_from_status(
-                        str(candidates.get(name, {}).get("Status") or ""))),
-                    config_files=tuple(f for f in files.split(",") if f),
-                )
-            )
-        for service in STACK_SERVICES:
-            if service not in seen:
-                rows.append(self._missing(service))
-        order = {name: index for index, name in enumerate(STACK_SERVICES)}
-        rows.sort(key=lambda row: order.get(row.service, 99))
-        return rows
+            if labels.get(_LABEL + "oneoff", "false").lower() == "true":
+                continue
+            working_dir = labels.get(_LABEL + "project.working_dir")
+            files = self._label_paths(labels, "config_files", working_dir)
+            if not files or files[0] != self._base_file:
+                continue
+            state = item.get("State") or {}
+            rows.append(StackService(
+                service=service, project=project, config_files=files,
+                state=state.get("Status") or "unknown",
+                container=item["Name"].lstrip("/"), container_id=item["Id"],
+                health=(state.get("Health") or {}).get("Status", "unknown"),
+                env_files=self._label_paths(labels, "environment_file", working_dir),
+                working_dir=working_dir,
+            ))
+        if not rows:
+            if any((item.get("Config", {}).get("Labels") or {}).get(_LABEL + "project")
+                   == _DEFAULT_PROJECT for item in items):
+                raise RuntimeError(f"Project name {_DEFAULT_PROJECT!r} is already in use")
+            return [StackService(service, _DEFAULT_PROJECT, (self._base_file,))
+                    for service in STACK_SERVICES]
+        projects = {row.project: row for row in rows}
+        present = {(row.project, row.service) for row in rows}
+        for project, source in projects.items():
+            for service in STACK_SERVICES:
+                if (project, service) not in present:
+                    rows.append(StackService(
+                        service, project, source.config_files,
+                        env_files=source.env_files, working_dir=source.working_dir,
+                    ))
+        return sorted(rows, key=lambda r: (r.project, self._services.index(r.service), r.container or ""))
 
     @staticmethod
-    def _missing(service: str) -> StackService:
-        return StackService(
-            service=service, container=None, project=None, image=None,
-            state="missing", status="not running", health="unknown",
-        )
+    def _label_paths(labels: dict, key: str, working_dir: str | None) -> tuple[str, ...]:
+        return tuple(str((Path(working_dir or ".") / path).resolve())
+                     for path in labels.get(_LABEL + "project." + key, "").split(",") if path)
 
-    # -- control --------------------------------------------------------
-    def _compose_base(
-        self, service: str | None = None,
-        extra_files: Sequence[str] | None = None,
-    ) -> list[str] | dict:
-        """Resolve ``docker compose -p <project> -f ...`` prefix for *service*.
+    def _compose(self, row: StackService) -> list[str]:
+        if not row.config_files or row.config_files[0] != self._base_file:
+            raise ValueError("Not a Compose project from this checkout")
+        args = ["docker", "compose", "-p", row.project]
+        if row.working_dir:
+            args += ["--project-directory", row.working_dir]
+        for path in row.env_files:
+            args += ["--env-file", path]
+        for path in row.config_files:
+            args += ["-f", path]
+        return args
 
-        Prefers the project/files of a detected container; falls back to
-        the repo's base file with the default project name.
-        """
-        files: list[str] = list(extra_files or [])
-        project: str | None = None
-        if service is not None:
-            for row in self.list_stack():
-                if row.service == service and row.container:
-                    project = row.project or project
-                    for path in row.config_files:
-                        if path not in files:
-                            files.append(path)
-                    break
-        if not files:
-            files = [str(self._repo_root / "deploy" / "compose.yaml")]
-        if project is None:
-            project = _DEFAULT_PROJECT
-        return ["docker", "compose", "-p", project, *[
-            part for path in files for part in ("-f", path)
-        ]]
-
-    def service_op(
-        self, service: str, op: str,
-        extra_files: Sequence[str] | None = None,
-    ) -> dict:
-        """Run ``stop`` / ``start`` / ``restart`` for one stack service."""
-        if service not in STACK_SERVICES and service not in self._extra:
-            return {"ok": False, "service": service, "op": op,
-                    "error": f"unknown stack service {service!r}"}
-        if op not in ("stop", "start", "restart"):
-            return {"ok": False, "service": service, "op": op,
-                    "error": f"unknown op {op!r}"}
+    def service_op(self, row: StackService, op: str) -> dict:
+        """Use the exact container ID for existing rows, not the service name."""
         try:
-            base = self._compose_base(service, extra_files)
-            assert isinstance(base, list)
-            self._run([*base, op, service])
-        except Exception as exc:
-            return {"ok": False, "service": service, "op": op, "error": str(exc)}
-        return {"ok": True, "service": service, "op": op}
+            if row.service not in self._services:
+                raise ValueError(f"Unknown service {row.service!r}")
+            if op not in {"up", "stop", "restart"}:
+                raise ValueError(f"Unknown operation {op!r}")
+            if row.container_id:
+                self._run(["docker", "start" if op == "up" else op, "--", row.container_id])
+            elif op == "up":
+                # Recheck a missing row before creating it: a refresh is not a lock
+                # on the daemon, and another operator may have created the project.
+                if row not in self.list_stack():
+                    raise ValueError("Compose selection changed; refresh first")
+                self._run([*self._compose(row), "up", "-d", row.service])
+            else:
+                raise ValueError("No container for this service")
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True}
 
-    def up(
-        self, services: Sequence[str] | None = None,
-        extra_files: Sequence[str] | None = None,
-        build: bool = False,
-    ) -> dict:
-        """``docker compose up -d`` for *services* (all stack when omitted)."""
-        names = [s for s in (services or []) if s in STACK_SERVICES]
+    def down(self, row: StackService) -> dict:
+        """Tear down only the selected, still-discoverable Compose project."""
         try:
-            base = self._compose_base(names[0] if names else None, extra_files)
-            assert isinstance(base, list)
-            cmd = [*base, "up", "-d"]
-            if build:
-                cmd.append("--build")
-            cmd.extend(names)
-            self._run(cmd)
-        except Exception as exc:
-            return {"ok": False, "op": "up", "error": str(exc)}
-        return {"ok": True, "op": "up", "services": names or list(STACK_SERVICES)}
+            if not any(r.container_id and r.project == row.project
+                       and r.config_files == row.config_files for r in self.list_stack()):
+                raise ValueError("Compose project no longer detected; refresh first")
+            self._run([*self._compose(row), "down"])
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True}
 
-    def down(self, extra_files: Sequence[str] | None = None) -> dict:
-        """``docker compose down`` (removes stack containers)."""
-        try:
-            base = self._compose_base(None, extra_files)
-            assert isinstance(base, list)
-            self._run([*base, "down"])
-        except Exception as exc:
-            return {"ok": False, "op": "down", "error": str(exc)}
-        return {"ok": True, "op": "down"}
-
-    def logs(self, service: str, tail: int = 200) -> str:
-        """Return ``docker logs --tail N`` for the service container."""
-        try:
-            count = max(1, int(tail))
-        except (TypeError, ValueError):
-            count = 200
-        if service not in STACK_SERVICES:
-            return ""
-        container: str | None = None
-        for row in self.list_stack():
-            if row.service == service and row.container:
-                container = row.container
-                break
-        if container is None:
-            return ""
-        try:
-            result = self._run(["docker", "logs", "--tail", str(count), container])
-        except Exception:
-            return ""
-        try:
-            return str(getattr(result, "stdout", "") or "")
-        except Exception:
-            return ""
-
-
-__all__ = [
-    "STACK_SERVICES",
-    "STACK_IMAGES",
-    "StackService",
-    "ComposeClient",
-]
+    def logs(self, row: StackService, tail: int = 200) -> str:
+        if not row.container_id:
+            return "No container for this service"
+        result = self._run(["docker", "logs", "--tail", str(tail), "--", row.container_id])
+        return result.stdout + result.stderr

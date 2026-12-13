@@ -20,6 +20,7 @@ import subprocess
 import time
 import urllib.request
 from collections import deque
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -31,7 +32,7 @@ from ..services.descriptor import list_services
 from ..services.manager import FakeServiceManager
 from ..services.state import DesiredState, load_state, save_state
 from . import images as _images
-from .compose_client import ComposeClient
+from .compose_client import ComposeClient, StackService
 
 _HTTP_TIMEOUT = 1.5
 
@@ -161,7 +162,8 @@ class Store:
         self._docker_runner = docker_runner
         self.build_logs: dict[str, str] = {}
         self.engines: list[EngineRow] = []
-        self.stack = []  # list[StackService]; untyped to keep the import light
+        self.stack: list[StackService] = []
+        self.stack_error: str | None = None
         self.gpu = GpuInfo(False, "GPU: n/a")
         self.selection = SelectionView(
             stt_id=DEFAULT_STT_ID,
@@ -183,21 +185,32 @@ class Store:
         return self.messages[-1] if self.messages else ""
 
     # -- snapshots ------------------------------------------------------
-    def refresh(self) -> None:
-        """Rebuild engine/stack/GPU snapshots; never raises."""
+    def refresh(self, lock=None) -> None:
+        """Collect outside the UI lock; hold it only to publish the snapshot."""
+        engines = None
         try:
-            self.engines = self._engine_rows()
+            engines = self._engine_rows()
         except Exception as exc:  # pragma: no cover - defensive
             self.note(f"engine refresh failed: {exc}")
+        error = None
         try:
-            self.stack = self.compose.list_stack()
-        except Exception as exc:  # pragma: no cover - defensive
-            self.note(f"stack refresh failed: {exc}")
-        try:
-            self.gpu = gpu_summary()
-        except Exception:  # pragma: no cover - defensive
-            self.gpu = GpuInfo(False, "GPU: n/a")
-        self.refreshed_at = time.time()
+            stack = self.compose.list_stack()
+        except Exception as exc:
+            stack = []
+            error = f"Stack discovery failed: {exc}"
+        gpu = gpu_summary()
+        with lock if lock is not None else nullcontext():
+            if engines is not None:
+                previous = {row.family: row for row in self.engines}
+                for row in engines:
+                    if old := previous.get(row.family):
+                        row.pending_device = old.pending_device
+                        row.pending_model = old.pending_model
+                self.engines = engines
+            self.stack = stack
+            self.stack_error = error
+            self.gpu = gpu
+            self.refreshed_at = time.time()
 
     def _engine_rows(self) -> list[EngineRow]:
         rows: list[EngineRow] = []
@@ -223,7 +236,7 @@ class Store:
             model: str | None = None
             if running:
                 ready_url = desc.ready_url or ""
-                if ready_url.endswith("/v1/models") or "/v1/models" in ready_url:
+                if ready_url.endswith("/v1/models"):
                     ready, model = _active_model(desc.models_url, self._http_get)
                 elif desc.ready_url:
                     try:
@@ -231,7 +244,7 @@ class Store:
                     except Exception:
                         code = 0
                     ready = True if code == 200 else (False if code else None)
-            previous = next((r for r in self.engines if r.family == fam), None)
+                    _, model = _active_model(desc.models_url, self._http_get)
             try:
                 present = _images.image_present(desc.image, self._docker_runner)
             except Exception:
@@ -245,8 +258,6 @@ class Store:
                     health=health,
                     ready=ready,
                     model=model,
-                    pending_device=previous.pending_device if previous else "auto",
-                    pending_model=previous.pending_model if previous else None,
                     image_present=present,
                 )
             )
@@ -285,19 +296,6 @@ class Store:
                 return {"ok": False, "error": str(exc)}
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
-        if not result.get("started", result.get("running")) and \
-                "already in use" in str(result.get("error", "")):
-            # Stale exited container holds our --rm name: remove and retry once.
-            self.stop_engine(family)
-            try:
-                result = self.manager.start(family, device=device, model_id=model_id)
-            except TypeError:
-                try:
-                    result = self.manager.start(family, device=device)
-                except Exception as exc:
-                    return {"ok": False, "error": str(exc)}
-            except Exception as exc:
-                return {"ok": False, "error": str(exc)}
         ok = bool(result.get("started", result.get("running")))
         self.note(f"start {family}: {'ok' if ok else result.get('error', '?')}")
         return {"ok": ok, **result}
@@ -319,6 +317,10 @@ class Store:
         if not stopped.get("ok"):
             return stopped
         return self.start_engine(family, device=device, model_id=model_id)
+
+    def build_and_start_engine(self, family: str, device: str, model_id: str | None) -> dict:
+        built = self.build_engine(family)
+        return self.start_engine(family, device, model_id) if built.get("ok") else built
 
     def build_engine(self, family: str, no_cache: bool = False) -> dict:
         """Build the harness image (minutes); result + log tail noted."""
@@ -357,35 +359,26 @@ class Store:
             return False
 
     # -- stack actions --------------------------------------------------
-    def stack_op(self, service: str, op: str) -> dict:
+    def stack_op(self, row: StackService, op: str) -> dict:
         try:
-            result = self.compose.service_op(service, op)
+            result = self.compose.service_op(row, op)
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
         ok = bool(result.get("ok"))
-        self.note(f"{op} {service}: {'ok' if ok else result.get('error', '?')}")
+        self.note(f"{op} {row.target}: {'ok' if ok else result.get('error', '?')}")
         return result
 
-    def stack_up(self, services: list[str] | None = None) -> dict:
+    def stack_down(self, row: StackService) -> dict:
         try:
-            result = self.compose.up(services)
+            result = self.compose.down(row)
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
-        self.note(f"up {','.join(services or []) or 'stack'}: "
-                  f"{'ok' if result.get('ok') else result.get('error', '?')}")
+        self.note(f"down {row.project}: {'ok' if result.get('ok') else result.get('error', '?')}")
         return result
 
-    def stack_down(self) -> dict:
+    def stack_logs(self, row: StackService, tail: int = 200) -> str:
         try:
-            result = self.compose.down()
-        except Exception as exc:
-            return {"ok": False, "error": str(exc)}
-        self.note(f"down: {'ok' if result.get('ok') else result.get('error', '?')}")
-        return result
-
-    def stack_logs(self, service: str, tail: int = 200) -> str:
-        try:
-            return self.compose.logs(service, tail=tail)
+            return self.compose.logs(row, tail=tail)
         except Exception as exc:
             return f"<logs unavailable: {exc}>"
 

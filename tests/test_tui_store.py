@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+from factory.tui.compose_client import StackService
 from factory.tui.store import Store, gpu_summary
 
 
@@ -58,12 +59,12 @@ class FakeCompose:
         self.calls.append(("up", services))
         return {"ok": True, "op": "up"}
 
-    def down(self):
-        self.calls.append(("down",))
+    def down(self, row):
+        self.calls.append(("down", row))
         return {"ok": True, "op": "down"}
 
     def logs(self, service, tail=200):
-        return f"{service} compose log"
+        return f"{service.service} compose log"
 
 
 def _models_http(body: dict, code: int = 200):
@@ -169,11 +170,12 @@ def test_stack_actions_delegate(tmp_path):
     compose = FakeCompose()
     store = Store(manager=FakeManager(), compose=compose,
                   state_path=tmp_path / "desired.json")
-    assert store.stack_op("api", "restart")["ok"] is True
-    assert ("restart", "api") in compose.calls
-    assert store.stack_up(["api"])["ok"] is True
-    assert store.stack_down()["ok"] is True
-    assert store.stack_logs("api") == "api compose log"
+    row = StackService("api", "example", ())
+    assert store.stack_op(row, "restart")["ok"] is True
+    assert ("restart", row) in compose.calls
+    assert store.stack_op(row, "up")["ok"] is True
+    assert store.stack_down(row)["ok"] is True
+    assert store.stack_logs(row) == "api compose log"
 
 
 def test_gpu_summary_parses_nvidia_smi():
@@ -210,7 +212,7 @@ def test_store_never_raises_on_broken_backends(tmp_path):
     store = Store(manager=_Boom(), compose=_BoomCompose(),
                   state_path=tmp_path / "desired.json")
     store.refresh()  # engine rows fail -> noted, not raised
-    assert "failed" in store.last_message
+    assert store.stack_error == "Stack discovery failed: daemon down"
     assert store.stack == []
 
 
@@ -306,3 +308,53 @@ def test_engines_for_splits_stt_tts(tmp_path):
     assert "kyutai-stt" in stt and "pocket-tts" in tts
     assert len(stt) + len(tts) == len(store.engines)
     assert store.engines_for("nope") == []
+
+
+def test_same_name_conflict_does_not_remove_a_container(tmp_path):
+    class Collision(FakeManager):
+        def start(self, family, device="auto", model_id=None):
+            self.calls.append(("start", family, device, model_id))
+            return {"started": False, "error": "container name is already in use"}
+
+    manager = Collision()
+    store = Store(manager=manager, compose=FakeCompose(), state_path=tmp_path / "state.json")
+    result = store.start_engine("kyutai-stt", "cpu")
+    assert not result["ok"]
+    assert "already in use" in store.last_message
+    assert [call[0] for call in manager.calls] == ["start"]
+
+
+def test_build_and_start_respects_build_failure(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    manager = FakeManager()
+    store = Store(manager=manager, compose=FakeCompose(), state_path=tmp_path / "state.json")
+    build = Mock(side_effect=[{"ok": False, "error": "build failed"}, {"ok": True}])
+    monkeypatch.setattr(store, "build_engine", build)
+    model = "kyutai/stt-2.6b-en-trfs"
+    assert not store.build_and_start_engine("kyutai-stt", "cpu", model)["ok"]
+    assert not manager.calls
+    assert store.build_and_start_engine("kyutai-stt", "cpu", model)["ok"]
+    assert manager.calls == [("start", "kyutai-stt", "cpu", model)]
+
+
+def test_harness_reports_model_separately_from_readiness(tmp_path, monkeypatch):
+    manager = FakeManager({"kyutai-stt": {"running": True}})
+
+    def probe(url):
+        if url.endswith("/ready"):
+            return 503, b""
+        return 200, b'{"data":[{"id":"kyutai/stt-1b-en_fr-trfs"}]}'
+
+    store = Store(manager=manager, compose=FakeCompose(), state_path=tmp_path / "state.json",
+                  http_get=probe, docker_runner=_inspect_runner())
+    store.refresh()
+    row = next(r for r in store.engines if r.family == "kyutai-stt")
+    assert row.ready is False and row.model == "kyutai/stt-1b-en_fr-trfs"
+    row.pending_model = "kyutai/stt-2.6b-en-trfs"
+    row.pending_device = "cpu"
+    monkeypatch.setattr(store, "_http_get", lambda url: (0, b""))
+    store.refresh()
+    row = next(r for r in store.engines if r.family == "kyutai-stt")
+    assert row.ready is None and row.model is None
+    assert row.pending_device == "cpu" and row.pending_model == "kyutai/stt-2.6b-en-trfs"

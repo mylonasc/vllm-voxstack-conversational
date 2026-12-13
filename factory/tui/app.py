@@ -6,31 +6,30 @@ Four tabs over the existing control planes (no new protocols):
   (``DockerServiceManager``): live running/health/ready/model plus image
   presence, start (device + model variant), stop, restart, build,
   logs, wait-ready.
-* **Stack** — compose services (``vllm``, ``vllm-tts``, ``api``,
-  ``admin``, ``agent``) in any project: state/health, up/stop/
-  restart/down, logs.
+* **Stack** — Compose services from this checkout: state/health,
+  start/stop/restart, project teardown, and logs.
 * **Config** — STT/TTS/LLM selection + devices, saved to the
   desired-state file; plan preview, compose-override writer.
 
 Long operations run in worker threads; a refresher thread rebuilds the
-snapshot every few seconds. ``main()`` never raises for missing docker
-or a missing terminal — those return 2 with a message on stderr.
+snapshot every few seconds. Docker discovery failures appear in the
+console; launching without an interactive terminal returns 2.
 """
 
 from __future__ import annotations
 
 import argparse
 import curses
-import curses.textpad
 import sys
 import threading
 import time
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
+from queue import Empty, SimpleQueue
 
 from ..services.docker import DockerServiceManager
-from .store import Store
+from .store import EngineRow, Store
 
 
 # -- small reusable popup results --------------------------------------
@@ -52,17 +51,20 @@ class Tui:
         self.stdscr = stdscr
         self.store = store
         self.refresh_secs = max(1.0, refresh_secs)
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         self.tab = 0
         self.tabs = ("STT", "TTS", "Stack", "Config")
         self.cursor = [0, 0, 0, 0]
         self.scroll = [0, 0, 0, 0]
+        self.stack_selection: tuple[str, str, str | None] | None = None
         self.popup: _PopupResult | None = None
         self.popup_cursor = 0
         self.popup_text = ""
         self.worker: threading.Thread | None = None
         self.worker_label = ""
         self.stop_event = threading.Event()
+        self.refresh_event = threading.Event()
+        self.results: SimpleQueue[tuple[str, object]] = SimpleQueue()
         self.refresher = threading.Thread(target=self._refresh_loop, daemon=True)
         curses.curs_set(0)
         self.stdscr.nodelay(True)
@@ -89,12 +91,9 @@ class Tui:
     # -- background work ------------------------------------------------
     def _refresh_loop(self) -> None:
         while not self.stop_event.is_set():
-            try:
-                with self.lock:
-                    self.store.refresh()
-            except Exception:
-                pass
-            self.stop_event.wait(self.refresh_secs)
+            self.refresh_event.clear()
+            self.store.refresh(self.lock)
+            self.refresh_event.wait(self.refresh_secs)
 
     def _run_worker(self, label: str, func, *args):  # type: ignore[no-untyped-def]
         if self.worker is not None and self.worker.is_alive():
@@ -104,13 +103,12 @@ class Tui:
 
         def _target() -> None:
             try:
-                func(*args)
-            except Exception as exc:  # pragma: no cover - defensive
-                with self.lock:
-                    self.store.note(f"{label} failed: {exc}")
+                result = func(*args)
+                self.results.put((label, result))
+            except Exception as exc:
+                self.results.put((label, {"ok": False, "error": str(exc)}))
             finally:
-                with self.lock:
-                    self.store.refresh()
+                self.refresh_event.set()
 
         self.worker_label = label
         self.worker = threading.Thread(target=_target, daemon=True)
@@ -121,22 +119,32 @@ class Tui:
 
     # -- main loop ------------------------------------------------------
     def run(self) -> None:
-        with self.lock:
-            self.store.refresh()
         self.refresher.start()
-        while True:
-            with self.lock:
-                self._draw()
-            try:
-                key = self.stdscr.getch()
-            except curses.error:
-                key = -1
-            if key == -1:
-                time.sleep(0.05)
-                continue
-            if self._handle_key(key):
-                break
-        self.stop_event.set()
+        try:
+            while True:
+                with self.lock:
+                    self._show_result()
+                    self._draw()
+                    key = self.stdscr.getch()
+                    if key != -1 and self._handle_key(key):
+                        break
+                if key == -1:
+                    time.sleep(0.05)
+        finally:
+            self.stop_event.set()
+            self.refresh_event.set()
+
+    def _show_result(self) -> None:
+        if self.popup is not None:
+            return
+        try:
+            label, result = self.results.get_nowait()
+        except Empty:
+            return
+        if isinstance(result, str):
+            self._open_logs(label, result)
+        elif isinstance(result, dict) and not result.get("ok"):
+            self._open_logs(f"{label} failed", str(result.get("error") or result.get("errors")))
 
     def _handle_key(self, key: int) -> bool:
         """Return True to quit."""
@@ -163,7 +171,7 @@ class Tui:
             self._move(10)
             return False
         if key == ord("R"):
-            self._run_worker("refresh", lambda: None)
+            self.refresh_event.set()
             return False
         if self.tab in (0, 1):
             self._engines_key(key)
@@ -189,6 +197,9 @@ class Tui:
         cur = self.cursor[self.tab]
         cur = max(0, min(len(rows) - 1, cur + delta))
         self.cursor[self.tab] = cur
+        if self.tab == 2:
+            row = self.store.stack[cur]
+            self.stack_selection = (row.project, row.service, row.container)
 
     # -- tab actions ----------------------------------------------------
     def _current_engine(self):  # type: ignore[no-untyped-def]
@@ -222,10 +233,13 @@ class Tui:
                     self.store.note(f"no catalog models for {row.family}")
         elif key == ord("s") and row is not None:
             fam, dev, mid = row.family, row.pending_device, row.pending_model
-            if row.image_present is False:
+            if row.running:
+                self.store.note(f"{fam} already running; use r to restart")
+            elif row.image_present is False:
                 self._open_confirm(
-                    f"{fam} image missing — build first? (slow)",
-                    lambda: self._run_worker(f"build {fam}", self.store.build_engine, fam))
+                    f"Build and start {fam}? (may take minutes)",
+                    lambda: self._run_worker(f"build and start {fam}",
+                                             self.store.build_and_start_engine, fam, dev, mid))
             else:
                 self._run_worker(f"start {fam}", self.store.start_engine, fam, dev, mid)
         elif key == ord("b") and row is not None:
@@ -248,16 +262,17 @@ class Tui:
             self._open_confirm(f"stop {fam}?", lambda: self._run_worker(
                 f"stop {fam}", self.store.stop_engine, fam))
         elif key == ord("l") and row is not None:
-            text = self.store.engine_logs(row.family)
-            self._open_logs(f"logs {row.family}", text)
+            self._run_worker(f"logs {row.family}", self.store.engine_logs, row.family)
         elif key == ord("w") and row is not None:
             fam = row.family
             self._run_worker(f"wait {fam} ready",
                              lambda: self._wait_and_note(fam))
 
     def _set_pending_model(self, row, model_id: str) -> None:  # type: ignore[no-untyped-def]
-        row.pending_model = model_id
         with self.lock:
+            for current in self.store.engines:
+                if current.family == row.family:
+                    current.pending_model = model_id
             self.store.note(f"{row.family} start model -> {model_id}")
 
     def _wait_and_note(self, family: str) -> None:
@@ -267,25 +282,25 @@ class Tui:
 
     def _stack_key(self, key: int) -> None:
         row = self._current_stack()
+        if row is None:
+            return
         if key == ord("u"):
-            if row is not None:
-                self._run_worker(f"up {row.service}", self.store.stack_up, [row.service])
+            def start() -> None:
+                self._run_worker(f"up {row.target}", self.store.stack_op, row, "up")
+
+            if row.container_id:
+                start()
             else:
-                self._run_worker("up stack", self.store.stack_up, None)
-        elif key == ord("x") and row is not None:
-            svc = row.service
-            self._open_confirm(f"stop {svc}?", lambda: self._run_worker(
-                f"stop {svc}", self.store.stack_op, svc, "stop"))
-        elif key == ord("r") and row is not None:
-            svc = row.service
-            self._open_confirm(f"restart {svc}?", lambda: self._run_worker(
-                f"restart {svc}", self.store.stack_op, svc, "restart"))
+                self._open_confirm(f"Create {row.target} and dependencies?", start)
+        elif key in (ord("x"), ord("r")) and row.container_id:
+            op = "stop" if key == ord("x") else "restart"
+            self._open_confirm(f"{op} {row.container}?", lambda: self._run_worker(
+                f"{op} {row.target}", self.store.stack_op, row, op))
         elif key == ord("D"):
-            self._open_confirm("compose down (remove stack)?",
-                              lambda: self._run_worker("down", self.store.stack_down))
-        elif key == ord("l") and row is not None:
-            text = self.store.stack_logs(row.service)
-            self._open_logs(f"logs {row.service}", text)
+            self._open_confirm(f"Remove containers for project {row.project}?",
+                               lambda: self._run_worker("down", self.store.stack_down, row))
+        elif key == ord("l"):
+            self._run_worker(f"logs {row.target}", self.store.stack_logs, row)
 
     # -- config tab -----------------------------------------------------
     def _config_rows(self) -> list[tuple[str, str]]:
@@ -303,7 +318,7 @@ class Tui:
         ]
 
     def _config_key(self, key: int) -> None:
-        idx = self.cursor[2]
+        idx = self.cursor[3]
         sel = self.store.selection
         if key in (ord(" "), ord("\n"), curses.KEY_ENTER):
             if idx == 0:
@@ -433,7 +448,8 @@ class Tui:
         self.stdscr.erase()
         height, width = self.stdscr.getmaxyx()
         if height < 10 or width < 60:
-            self.stdscr.addstr(0, 0, "terminal too small (need 60x10)")
+            with suppress(curses.error):
+                self.stdscr.addstr(0, 0, "terminal too small (need 60x10)"[:width - 1])
             self.stdscr.refresh()
             return
         self._draw_header(width)
@@ -447,17 +463,19 @@ class Tui:
             self._draw_config(height, width)
         self._draw_status(height, width)
         self._draw_footer(height, width)
+        self.stdscr.noutrefresh()
         if self.popup is not None:
             self._draw_popup(height, width)
-        self.stdscr.refresh()
+        curses.doupdate()
 
     def _draw_header(self, width: int) -> None:
         gpu = self.store.gpu.text
         running = sum(1 for r in self.store.engines if r.running)
         stack_up = sum(1 for r in self.store.stack
                        if getattr(r, "state", "") == "running")
+        stack = "unknown" if self.store.stack_error else f"{stack_up}/{len(self.store.stack)}"
         title = (f" voxstack console | engines {running}/{len(self.store.engines)} "
-                 f"| stack {stack_up}/{len(self.store.stack)} | {gpu}")
+                 f"| stack {stack} | {gpu}")
         if self._busy():
             title += f" | …{self.worker_label}"
         self.stdscr.addstr(0, 0, title[: max(0, width - 1)], self._color("cyan"))
@@ -477,15 +495,17 @@ class Tui:
             for i, (text, _c) in enumerate(cells):
                 if i < len(col_widths):
                     col_widths[i] = max(col_widths[i], min(len(text), 48))
-        total = sum(col_widths) + 3 * (len(headers) - 1)
-        if total > width - 1:
-            scale = (width - 1) / total if total else 1
-            col_widths = [max(6, int(w * scale)) for w in col_widths]
+        budget = width - 1 - 3 * (len(headers) - 1)
+        while sum(col_widths) > budget:
+            index = max(range(len(col_widths) - 1), key=col_widths.__getitem__)
+            if col_widths[index] <= 6:
+                index = col_widths.index(max(col_widths))
+            col_widths[index] -= 1
         header_line = " | ".join(h.ljust(col_widths[i])
                                  for i, h in enumerate(headers))[: max(0, width - 1)]
         self.stdscr.addstr(top, 0, header_line, curses.A_UNDERLINE)
-        per_page = max(1, height - top - 3)
-        cur = self.cursor[self.tab]
+        per_page = max(1, height - top - 4)
+        cur = self.cursor[self.tab] = min(self.cursor[self.tab], max(0, len(rows) - 1))
         if cur < self.scroll[self.tab]:
             self.scroll[self.tab] = cur
         if cur >= self.scroll[self.tab] + per_page:
@@ -509,20 +529,20 @@ class Tui:
     def _dot(running: bool) -> tuple[str, str]:
         return ("● UP", "green") if running else ("○ down", "red")
 
-    def _draw_engines(self, height: int, width: int, rows: list) -> None:  # type: ignore[type-arg]
+    def _draw_engines(self, height: int, width: int, rows: list[EngineRow]) -> None:
         table = []
         for row in rows:
             dot, color = self._dot(row.running)
             if row.running:
                 if row.ready is True:
-                    state = (f"● ready {row.model or ''}".rstrip(), "green")
+                    state = ("● ready", "green")
                 elif row.ready is False:
                     state = ("● not-ready", "yellow")
                 else:
                     state = (f"{dot} {row.health}", "yellow")
             else:
                 state = (dot, color)
-            model = row.pending_model or row.model or row.image
+            model = (row.model if row.running else row.pending_model) or row.image
             img = ("ok", "green") if row.image_present else \
                 ("--", "red") if row.image_present is False else ("?", "")
             table.append([
@@ -538,24 +558,28 @@ class Tui:
 
     def _draw_stack(self, height: int, width: int) -> None:
         rows = []
-        for row in self.store.stack:
-            state = getattr(row, "state", "?")
-            health = getattr(row, "health", "?")
+        selection = self.stack_selection
+        for index, row in enumerate(self.store.stack):
+            if selection == (row.project, row.service, row.container):
+                self.cursor[2] = index
+            state, health = row.state, row.health
             if state == "running" and health == "healthy":
                 st = ("● healthy", "green")
             elif state == "running":
-                st = (f"● {health}", "yellow")
+                st = (f"● {health if health != 'unknown' else 'running'}", "yellow")
             elif state == "missing":
                 st = ("○ down", "red")
             else:
                 st = (f"○ {state}", "yellow")
             rows.append([
-                (getattr(row, "service", "?"), "cyan"),
-                (getattr(row, "container", None) or "-", ""),
-                (getattr(row, "project", None) or "-", ""),
+                (row.service, "cyan"),
+                (row.container or "-", ""),
+                (row.project, ""),
                 st,
             ])
         self._table(2, height, width, ["SERVICE", "CONTAINER", "PROJECT", "STATE"], rows)
+        if row := self._current_stack():
+            self.stack_selection = (row.project, row.service, row.container)
 
     def _draw_config(self, height: int, width: int) -> None:
         rows = [[(name, "cyan"), (value[: max(0, width - 24)], "")] for
@@ -565,6 +589,12 @@ class Tui:
     def _draw_status(self, height: int, width: int) -> None:
         # Called with the store lock held by run(); plain read is safe.
         message = self.store.last_message
+        if self.tab == 2 and self.store.stack_error:
+            message = self.store.stack_error
+        elif not self.store.refreshed_at:
+            message = "Discovering Docker services…"
+        if self._busy():
+            message = f"Working: {self.worker_label}…"
         self.stdscr.addstr(height - 2, 0, message[: max(0, width - 1)],
                            self._color("yellow"))
 
@@ -624,7 +654,7 @@ class Tui:
                 win.addstr(box_h - 1, 2,
                            f" {popup.scroll + 1}-{popup.scroll + per}/{len(lines)} q/esc=close ",
                            curses.A_DIM)
-        win.refresh()
+        win.noutrefresh()
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -640,7 +670,7 @@ def create_store(state_path: str | Path | None = None) -> Store:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Launch the console; return 2 when no terminal/docker is usable."""
+    """Launch the console; return 2 when no terminal is usable."""
     args = _build_parser().parse_args(argv if argv is not None else sys.argv[1:])
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         print("error: factory tui needs an interactive terminal", file=sys.stderr)
