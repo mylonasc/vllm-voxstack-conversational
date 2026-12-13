@@ -28,6 +28,7 @@ ENGINE_FAMILIES: tuple[str, ...] = (
     "nemotron-streaming",
     "libra-tts",
     "cohere-transcribe",
+    "kyutai-stt",
 )
 
 ENGINE_PORT_DEFAULTS: dict[str, int] = {
@@ -38,6 +39,7 @@ ENGINE_PORT_DEFAULTS: dict[str, int] = {
     "nemotron-streaming": 8018,
     "libra-tts": 8005,
     "cohere-transcribe": 8021,
+    "kyutai-stt": 8022,
 }
 
 # Resident vLLM slots in the unplanned base stack.
@@ -50,6 +52,7 @@ CUSTOM_ENGINE_ROLES: dict[str, str] = {
     "qwen3-asr": "stt",
     "nemotron-streaming": "stt",
     "cohere-transcribe": "stt",
+    "kyutai-stt": "stt",
     "pocket-tts": "tts",
     "libra-tts": "tts",
 }

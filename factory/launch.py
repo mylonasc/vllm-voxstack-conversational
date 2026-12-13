@@ -24,6 +24,10 @@ _DEVICE_ENV = {
     "nemotron-streaming": {
         "cpu": {"NEMOTRON_DEVICE": "cpu"}, "cuda": {"NEMOTRON_DEVICE": "cuda"},
     },
+    "kyutai-stt": {
+        "cpu": {"KYUTAI_DEVICE": "cpu", "KYUTAI_DTYPE": "float32"},
+        "cuda": {"KYUTAI_DEVICE": "cuda", "KYUTAI_DTYPE": "bfloat16"},
+    },
     "libra-tts": {"cpu": {"LIBRA_BACKEND": "onnx"}, "cuda": {"LIBRA_BACKEND": "cuda"}},
     "cohere-transcribe": {"cuda": {}},
 }
@@ -76,6 +80,8 @@ def resolve_custom_launch(spec: ModelSpec, requested: str = "auto") -> CustomLau
     env = {**spec.serving.env_defaults, **_DEVICE_ENV.get(family, {}).get(device, {})}
     if family == "qwen3-asr":
         env["QWEN_ASR_MODEL_ID"] = spec.id
+    if family == "kyutai-stt":
+        env["KYUTAI_MODEL_ID"] = spec.id
     dockerfile = f"engines/{family}/Dockerfile"
     return CustomLaunch(
         model_id=spec.id,

@@ -22,6 +22,7 @@ def test_sets_match_device_policy() -> None:
         "qwen3-asr",
         "granite-turboctc",
         "libra-tts",
+        "kyutai-stt",
     } == EXCLUSIVE_GPU
     assert {"faster-whisper", "pocket-tts"} == CPU_OK_ALWAYS
 
@@ -34,7 +35,7 @@ def test_request_defaults_and_decision_codes() -> None:
 def test_cpu_always_allowed_alongside_anything() -> None:
     busy = {"voxtral": "cuda", "qwen3-tts": "cuda", "nemotron-streaming": "cuda"}
     arb = GpuArbiter()
-    for family in list(CPU_OK_ALWAYS) + ["qwen3-asr", "granite-turboctc", "libra-tts"]:
+    for family in list(CPU_OK_ALWAYS) + ["qwen3-asr", "granite-turboctc", "libra-tts", "kyutai-stt"]:
         d = arb.can_start(family, "cpu", active=busy)
         assert d.allowed is True and d.code == "ok", family
 

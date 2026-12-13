@@ -18,6 +18,7 @@ remapped with `VOXSTACK_PORT_<FAMILY>` without touching container ports.
 | [Granite TurboCTC](/engines/granite-turboctc) | `engines/granite-turboctc` | 8007 → 8007 | GPU or CPU (float32) |
 | [Qwen3-ASR](/engines/qwen3-asr) | `engines/qwen3-asr` | 8012 → 8012 | GPU or CPU (float32) |
 | [Nemotron streaming](/engines/nemotron-streaming) | `engines/nemotron-streaming` | 8018 → 8018 | GPU or CPU, single-lane |
+| [Kyutai STT](/engines/kyutai-stt) | `engines/kyutai-stt` | 8022 → 8022 | GPU or CPU (float32), single-lane |
 | [faster-whisper](/engines/faster-whisper) | `engines/faster-whisper` | 8019 → 8019 | CPU-first (int8) |
 
 ## TTS

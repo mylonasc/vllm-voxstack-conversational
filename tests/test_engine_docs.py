@@ -27,6 +27,7 @@ IMAGES = {
     "granite-turboctc": "engines/granite-turboctc",
     "qwen3-asr": "engines/qwen3-asr",
     "nemotron-streaming": "engines/nemotron-streaming",
+    "kyutai-stt": "engines/kyutai-stt",
     "libra-tts": "engines/libra-tts",
     "cohere-transcribe": "vllm/vllm-openai:cohere-asr-v2",
 }

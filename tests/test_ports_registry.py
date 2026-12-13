@@ -21,6 +21,7 @@ DOCKERFILE_FAMILY = {
     "engines/granite-turboctc/Dockerfile": "granite-turboctc",
     "engines/qwen3-asr/Dockerfile": "qwen3-asr",
     "engines/nemotron-streaming/Dockerfile": "nemotron-streaming",
+    "engines/kyutai-stt/Dockerfile": "kyutai-stt",
     "engines/libra-tts/Dockerfile": "libra-tts",
     "engines/cohere-transcribe/Dockerfile": "cohere-transcribe",
 }
@@ -51,6 +52,7 @@ def test_server_defaults_match_registry() -> None:
         "engines/granite-turboctc/server.py": "granite-turboctc",
         "engines/qwen3-asr/server.py": "qwen3-asr",
         "engines/nemotron-streaming/server.py": "nemotron-streaming",
+        "engines/kyutai-stt/server.py": "kyutai-stt",
         "engines/libra-tts/server.py": "libra-tts",
     }
     for server, family in servers.items():
