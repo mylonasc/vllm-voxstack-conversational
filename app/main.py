@@ -358,7 +358,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         for item in await inventory(settings, request.app.state.http_client):
             data.append(item.public(default=item.binding.role not in seen))
             seen.add(item.binding.role)
-        return {"object": "list", "data": data}
+        return {"object": "list", "managed": settings.engine_bindings is not None, "data": data}
 
     @app.api_route(
         "/engines/{family}/{path:path}",

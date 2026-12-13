@@ -11,7 +11,10 @@
     key: sessionStorage.getItem(KEY_STORAGE) || "",
     timer: null,
     catalog: [],
+    status: null,
     busy: false,
+    previewing: false,
+    refreshing: false,
   };
 
   /* ------------------------------------------------------------------ */
@@ -40,6 +43,7 @@
     }
     if (!response.ok) {
       const detail =
+        (Array.isArray(body?.errors) && body.errors.map((item) => item.message).join("; ")) ||
         (body && (body.detail || body.error)) || response.statusText;
       throw new Error(`${response.status}: ${detail}`);
     }
@@ -142,6 +146,7 @@
   }
 
   function renderStatus(data) {
+    state.status = data;
     const supervisor = data.supervisor || {};
     const vllm = data.vllm || {};
     const metrics = vllm.metrics || {};
@@ -220,12 +225,65 @@
       setBar("kv-bar", kv, "kv-label", `${(kv * 100).toFixed(1)}%`);
     }
 
-    // Grey out controls while the engine is transitioning.
-    const transitioning = ["starting", "stopping"].includes(phase);
-    $("restart-btn").disabled = state.busy || !reachable || transitioning;
-    $("unload-btn").disabled = state.busy || !reachable || phase === "stopped";
-
+    renderInventory(data.gateway || {});
+    renderControls();
     renderCatalog(data);
+  }
+
+  function renderInventory(gateway) {
+    const rows = $("inventory-body");
+    rows.replaceChildren();
+    const engines = gateway.engines || [];
+    setText("inventory-message", gateway.error || (!gateway.configured
+      ? "No gateway inventory URL configured."
+      : engines.length ? (gateway.managed ? "Factory bindings are pinned. Change the deployment with Compose." : "Live gateway bindings.")
+        : "The gateway has no configured speech engines."));
+    for (const entry of engines) {
+      const row = document.createElement("tr");
+      for (const text of [
+        `${entry.id} · ${entry.role?.toUpperCase() || "?"}${entry.default ? " · default" : ""}`,
+        entry.status?.replaceAll("_", " "), entry.configured_model, entry.model, entry.status_detail,
+      ]) {
+        const cell = document.createElement("td");
+        cell.textContent = text || "—";
+        row.append(cell);
+      }
+      rows.append(row);
+    }
+  }
+
+  function residentAvailable(slot) {
+    const status = state.status;
+    if (!status) return false;
+    const supervisor = slot === "tts" ? status.supervisor_tts : status.supervisor;
+    if (!supervisor?.reachable) return false;
+    const gateway = status.gateway;
+    return !gateway?.configured || (gateway.reachable && (!gateway.managed ||
+      gateway.engines.some((entry) => entry.role === slot && entry.runtime !== "custom-harness")));
+  }
+
+  function canLoad(slot) {
+    const supervisor = slot === "tts" ? state.status?.supervisor_tts : state.status?.supervisor;
+    return !state.busy && !state.status?.gateway?.managed && residentAvailable(slot) &&
+      !["starting", "stopping"].includes(supervisor?.phase);
+  }
+
+  function renderControls() {
+    const phase = state.status?.supervisor?.phase;
+    const disabled = state.busy || !residentAvailable("stt") || ["starting", "stopping"].includes(phase);
+    $("restart-btn").disabled = disabled;
+    $("unload-btn").disabled = disabled || phase === "stopped";
+    const slot = $("load-engine").value;
+    const id = $("load-model").value.trim();
+    const model = state.catalog.find((item) => item.id === id);
+    $("load-submit").disabled = !canLoad(slot) || !model?.supervisor_loadable || model.role !== slot;
+    const hint = $("engine-hint");
+    hint.textContent = state.status?.gateway?.managed
+      ? "Model selection is pinned by the factory plan. Use Compose to change it."
+      : !residentAvailable(slot) ? `The ${slot.toUpperCase()} resident supervisor or gateway inventory is unavailable.`
+        : id && (!model?.supervisor_loadable || model.role !== slot)
+          ? "Choose a catalog model with a supervisor recipe for this slot." : "";
+    hint.classList.toggle("hidden", !hint.textContent);
   }
 
   function renderCatalog(data) {
@@ -250,7 +308,9 @@
     body.innerHTML = "";
     for (const model of state.catalog) {
       const row = document.createElement("tr");
-      const isActive =
+      const isActive = (data.gateway?.engines || []).some(
+        (entry) => entry.status === "ready" && entry.model === model.id,
+      ) ||
         (active === model.id && serving(sttPhase)) ||
         (activeTts === model.id && serving(ttsPhase));
 
@@ -263,6 +323,12 @@
       id.className = "muted small";
       id.textContent = model.id;
       nameWrap.append(name, id);
+      if (model.factory_host_port != null) {
+        const port = document.createElement("span");
+        port.className = "muted small";
+        port.textContent = `Default factory host port: ${model.factory_host_port}`;
+        nameWrap.append(port);
+      }
       if (model.notes) {
         const note = document.createElement("span");
         note.className = "muted small";
@@ -282,24 +348,23 @@
 
       const compatCell = document.createElement("td");
       const compat = document.createElement("span");
-      const kind = model.tts ? "tts" : model.streaming ? "realtime" : "offline";
       compat.className = `tag ${model.gateway_compatible ? "tag-good" : "tag-warn"}`;
-      compat.textContent = kind;
-      compat.title = model.gateway_compatible
-        ? model.tts
-          ? "Works with POST /v1/audio/speech"
-          : "Works with /v1/realtime and /v1/stream"
-        : "Not compatible with this gateway's realtime or TTS paths";
+      compat.textContent = model.gateway_compatible ? "supported" : "limited";
       compatCell.append(compat);
 
       const actionCell = document.createElement("td");
       const load = document.createElement("button");
       load.type = "button";
       load.className = isActive ? "btn btn-ghost" : "btn btn-primary";
-      load.textContent = isActive ? "Loaded" : "Load";
-      load.disabled = isActive || state.busy;
-      const target = model.tts ? { engine: "tts" } : {};
-      load.addEventListener("click", () => loadModel(model.id, target));
+      if (model.runtime === "custom-harness") {
+        load.textContent = "Preview plan";
+        load.disabled = state.previewing;
+        load.addEventListener("click", () => previewModel(model));
+      } else {
+        load.textContent = isActive ? "Loaded" : "Load";
+        load.disabled = isActive || !model.supervisor_loadable || !canLoad(model.role);
+        load.addEventListener("click", () => loadModel(model.id, { engine: model.role }));
+      }
       actionCell.append(load);
 
       if (isActive) {
@@ -326,45 +391,6 @@
   /* ------------------------------------------------------------------ */
   /* Loaders                                                             */
   /* ------------------------------------------------------------------ */
-  async function refreshStatus() {
-    const data = await api("/api/status");
-    renderStatus(data);
-    renderEngineAvailability(data);
-    return data;
-  }
-
-  function renderEngineAvailability(status) {
-    // Grey out the TTS engine while its supervisor is unreachable so a load
-    // cannot fail with a DNS error; the hint tells the operator to start
-    // the vllm-tts service.
-    const tts = (status && status.supervisor_tts) || {};
-    const configured = status && status.tts_configured !== false;
-    const reachable = !configured || !!tts.reachable;
-    for (const id of ["load-engine", "log-engine"]) {
-      const select = $(id);
-      if (!select) continue;
-      const option = select.querySelector('option[value="tts"]');
-      if (option) {
-        option.disabled = !reachable;
-        option.textContent = reachable
-          ? "TTS engine (:8002)"
-          : "TTS engine (:8002) — not running";
-      }
-      if (!reachable && select.value === "tts") select.value = "stt";
-    }
-    const hint = $("engine-hint");
-    if (!hint) return;
-    if (reachable) {
-      hint.classList.add("hidden");
-      return;
-    }
-    hint.classList.remove("hidden");
-    hint.textContent =
-      "TTS engine supervisor unreachable" +
-      (tts.error ? ` (${tts.error})` : "") +
-      " — start the vllm-tts service to load TTS models.";
-  }
-
   const PIPELINE_LINKS = [
     { key: "agent_pipeline", label: "Voice agent pipeline", primary: true },
     { key: "stt_demo", label: "STT demo" },
@@ -492,19 +518,22 @@
   }
 
   async function refreshAll(force) {
-    if (state.busy) return;
+    if (state.busy || state.refreshing) return;
+    state.refreshing = true;
     try {
-      await refreshStatus();
+      const [status] = await Promise.all([api("/api/status"), refreshCatalog()]);
+      renderStatus(status);
+      await Promise.allSettled([refreshLinks(), refreshLogs(force)]);
     } catch (error) {
+      state.status = null;
+      renderControls();
+      renderCatalog({});
+      renderInventory({ error: "Admin status is unavailable." });
       pill($("conn-pill"), "bad", "admin unreachable");
       console.warn("status refresh failed", error);
-      return;
+    } finally {
+      state.refreshing = false;
     }
-    await Promise.allSettled([
-      refreshLinks(),
-      refreshCatalog(),
-      refreshLogs(force),
-    ]);
   }
 
   /* ------------------------------------------------------------------ */
@@ -512,8 +541,8 @@
   /* ------------------------------------------------------------------ */
   function setBusy(value) {
     state.busy = value;
-    $("restart-btn").disabled = value;
-    $("unload-btn").disabled = value;
+    renderControls();
+    renderCatalog(state.status || {});
   }
 
   function showMessage(message, tone) {
@@ -528,16 +557,21 @@
       showMessage("Enter a model id first.", "bad");
       return;
     }
+    const slot = body.engine || "stt";
+    const model = state.catalog.find((item) => item.id === modelId);
+    if (!canLoad(slot) || !model?.supervisor_loadable || model.role !== slot) {
+      showMessage("This model cannot be loaded by the selected supervisor. Use the local deployment preview for custom engines.", "bad");
+      return;
+    }
     setBusy(true);
     showMessage(`Loading ${modelId}… this can take several minutes.`, "");
     try {
-      const result = await api("/api/models/load", {
+      await api("/api/models/load", {
         method: "POST",
         body: JSON.stringify({ model: modelId, ...body }),
       });
       showMessage(`Load requested for ${modelId}.`, "good");
       toast(`Loading ${modelId}`, "good");
-      if (result) renderStatus(result);
       setTimeout(() => refreshAll(true), 1500);
     } catch (error) {
       showMessage(`Load failed: ${error.message}`, "bad");
@@ -547,13 +581,43 @@
     }
   }
 
+  async function previewModel(model) {
+    if (state.previewing) return;
+    state.previewing = true;
+    renderCatalog(state.status || {});
+    const card = $("plan-card");
+    card.classList.remove("hidden");
+    card.scrollIntoView({ block: "nearest" });
+    setText("plan-message", `Validating ${model.id}…`);
+    $("plan-actions").hidden = true;
+    $("plan-output").hidden = true;
+    try {
+      const result = await api("/api/models/plan", {
+        method: "POST",
+        body: JSON.stringify({ model: model.id, engine: model.role }),
+      });
+      setText("plan-message", "Preview only. Nothing was started or stopped. These commands create a single-role deployment. Choose an unused project name and check GPU and port conflicts before running them from the repository root.");
+      const actions = result.actions.map((step) => `${step.kind}: ${JSON.stringify(step.detail)}`);
+      const commands = result.compose_commands || [];
+      setText("plan-actions", actions.join("\n"));
+      $("plan-actions").hidden = !actions.length;
+      setText("plan-output", commands.join("\n"));
+      $("plan-output").hidden = !commands.length;
+    } catch (error) {
+      setText("plan-message", `Preview failed: ${error.message}`);
+    } finally {
+      state.previewing = false;
+      renderCatalog(state.status || {});
+    }
+  }
+
   async function unloadModel() {
     if (!confirm("Stop vLLM and free the GPU?")) return;
     setBusy(true);
     try {
       await api("/api/models/unload", { method: "POST", body: "{}" });
       toast("vLLM unloaded", "good");
-      await refreshAll(true);
+      setTimeout(() => refreshAll(true), 1500);
     } catch (error) {
       toast(`Unload failed: ${error.message}`, "bad");
     } finally {
@@ -615,6 +679,8 @@
     $("restart-btn").addEventListener("click", restartModel);
     $("unload-btn").addEventListener("click", unloadModel);
     $("load-form").addEventListener("submit", submitLoadForm);
+    $("load-model").addEventListener("input", renderControls);
+    $("load-engine").addEventListener("change", renderControls);
     $("key-btn").addEventListener("click", () => showKeyModal(true));
     $("key-save").addEventListener("click", saveKey);
     $("key-clear").addEventListener("click", () => {

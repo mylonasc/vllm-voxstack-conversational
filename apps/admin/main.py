@@ -2,7 +2,7 @@
 
 Run with::
 
-    uvicorn admin.main:app --host 0.0.0.0 --port 8101
+    uvicorn apps.admin.main:app --host 0.0.0.0 --port 8101
 
 Public surface:
 
@@ -22,6 +22,7 @@ configured.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import secrets
 import time
@@ -136,6 +137,29 @@ async def _get(
         return None, f"{type(exc).__name__}: {exc}"
 
 
+async def _gateway_inventory(client: httpx.AsyncClient, settings: AdminSettings) -> dict[str, Any]:
+    url = settings.gateway_inventory_url
+    result: dict[str, Any] = {"configured": bool(url), "reachable": False, "engines": []}
+    if not url:
+        return result
+    key = settings.gateway_inventory_api_key
+    response, _ = await _get(
+        client, url + "/engines", headers={"Authorization": f"Bearer {key}"} if key else {},
+        timeout=settings.request_timeout,
+    )
+    if response is None:
+        return {**result, "error": "Gateway inventory is unreachable."}
+    if response.status_code != 200:
+        return {**result, "error": f"Gateway inventory returned HTTP {response.status_code}."}
+    payload = _json_or_none(response)
+    if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+        return {**result, "error": "Gateway returned an invalid inventory."}
+    fields = ("id", "role", "runtime", "status", "status_detail", "model", "configured_model", "default")
+    return {**result, "reachable": True, "managed": payload.get("managed") is True,
+            "engines": [{key: row[key] for key in fields if key in row}
+                        for row in payload["data"] if isinstance(row, dict)]}
+
+
 def create_app(settings: AdminSettings | None = None) -> FastAPI:
     """Build the admin application (settings can be supplied by tests)."""
 
@@ -222,23 +246,13 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
         supervisor_url: str,
         vllm_url: str,
     ) -> tuple[dict[str, Any], dict[str, Any], str | None]:
-        supervisor_response, supervisor_error = await _get(
-            client,
-            f"{supervisor_url}/status",
-            headers=current.supervisor_headers,
-            timeout=current.request_timeout,
-        )
-        models_response, models_error = await _get(
-            client,
-            f"{vllm_url}/v1/models",
-            headers=current.vllm_headers,
-            timeout=current.request_timeout,
-        )
-        metrics_response, metrics_error = await _get(
-            client,
-            f"{vllm_url}/metrics",
-            headers=current.vllm_headers,
-            timeout=current.request_timeout,
+        (supervisor_response, supervisor_error), (models_response, models_error), (
+            metrics_response, metrics_error,
+        ) = await asyncio.gather(
+            _get(client, f"{supervisor_url}/status", headers=current.supervisor_headers,
+                 timeout=current.request_timeout),
+            _get(client, f"{vllm_url}/v1/models", headers=current.vllm_headers, timeout=current.request_timeout),
+            _get(client, f"{vllm_url}/metrics", headers=current.vllm_headers, timeout=current.request_timeout),
         )
 
         supervisor: dict[str, Any]
@@ -296,8 +310,17 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
         current: AdminSettings = request.app.state.settings
         client: httpx.AsyncClient = request.app.state.http_client
 
-        supervisor, vllm, active_model = await _collect_engine(
-            client, current, current.supervisor_url, current.vllm_url
+        async def tts_status() -> tuple[dict[str, Any], dict[str, Any], str | None]:
+            if not _tts_configured(current):
+                return {"configured": False}, {"configured": False}, None
+            return await _collect_engine(
+                client, current, current.supervisor_tts_url or current.supervisor_url,
+                current.vllm_tts_url or current.vllm_url,
+            )
+
+        (supervisor, vllm, active_model), (supervisor_tts, vllm_tts, active_model_tts), gateway = await asyncio.gather(
+            _collect_engine(client, current, current.supervisor_url, current.vllm_url),
+            tts_status(), _gateway_inventory(client, current),
         )
 
         body: dict[str, Any] = {
@@ -310,22 +333,11 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
             "vllm": vllm,
             "active_model": active_model,
             "tts_configured": _tts_configured(current),
-            "supervisor_tts": {"configured": False},
-            "vllm_tts": {"configured": False},
-            "active_model_tts": None,
+            "supervisor_tts": supervisor_tts,
+            "vllm_tts": vllm_tts,
+            "active_model_tts": active_model_tts,
+            "gateway": gateway,
         }
-
-        if _tts_configured(current):
-            supervisor_tts, vllm_tts, active_model_tts = await _collect_engine(
-                client,
-                current,
-                current.supervisor_tts_url or current.supervisor_url,
-                current.vllm_tts_url or current.vllm_url,
-            )
-            body["supervisor_tts"] = supervisor_tts
-            body["vllm_tts"] = vllm_tts
-            body["active_model_tts"] = active_model_tts
-
         return body
 
     # ------------------------------------------------------------------

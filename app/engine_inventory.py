@@ -20,6 +20,7 @@ class ObservedEngine:
     status: str
     model: str | None = None
     capabilities: dict[str, Any] | None = None
+    status_detail: str | None = None
 
     def public(self, *, default: bool) -> dict[str, object]:
         return {
@@ -28,6 +29,7 @@ class ObservedEngine:
             "model": self.model, "configured_model": self.binding.model,
             "default_language": self.binding.default_language,
             "capabilities": self.capabilities or {},
+            "status_detail": self.status_detail,
         }
 
 
@@ -69,17 +71,25 @@ async def observe(settings: Settings, client: httpx.AsyncClient, binding: Engine
     try:
         readiness = await client.get(url + ready_path, headers=headers, timeout=timeout)
         if readiness.status_code != 200:
-            return ObservedEngine(binding, "loading" if readiness.status_code == 503 else "unavailable")
+            return ObservedEngine(
+                binding, "loading" if readiness.status_code == 503 else "unavailable",
+                status_detail=f"Readiness probe returned HTTP {readiness.status_code}.",
+            )
         response = (readiness if ready_path == "/v1/models" else
                     await client.get(url + "/v1/models", headers=headers, timeout=timeout))
         if response.status_code != 200:
-            return ObservedEngine(binding, "unavailable")
+            return ObservedEngine(binding, "unavailable",
+                                  status_detail=f"Model listing returned HTTP {response.status_code}.")
         payload = response.json()
-    except (httpx.HTTPError, ValueError):
-        return ObservedEngine(binding, "unavailable")
+    except httpx.TimeoutException:
+        return ObservedEngine(binding, "unavailable", status_detail="Engine probe timed out.")
+    except httpx.HTTPError:
+        return ObservedEngine(binding, "unavailable", status_detail="Gateway could not reach the engine.")
+    except ValueError:
+        return ObservedEngine(binding, "unavailable", status_detail="Engine returned an invalid model listing.")
     entries = payload.get("data") if isinstance(payload, dict) else None
     if not isinstance(entries, list):
-        return ObservedEngine(binding, "unavailable")
+        return ObservedEngine(binding, "unavailable", status_detail="Engine returned an invalid model listing.")
     observed: list[tuple[str, dict[str, Any]]] = []
     for entry in entries:
         if not isinstance(entry, dict):
@@ -92,13 +102,14 @@ async def observe(settings: Settings, client: httpx.AsyncClient, binding: Engine
         if isinstance(model, str) and model:
             observed.append((model, caps))
     if not observed:
-        return ObservedEngine(binding, "unavailable")
+        return ObservedEngine(binding, "unavailable", status_detail="Engine did not report a model.")
     if binding.model is None:
         model, caps = observed[0]
     else:
         match = next((item for item in observed if item[0] == binding.model), None)
         if match is None:
-            return ObservedEngine(binding, "model_mismatch", observed[0][0])
+            return ObservedEngine(binding, "model_mismatch", observed[0][0],
+                                  status_detail="The configured model is missing from the engine's model listing.")
         model, caps = match
     if not caps:
         infer = infer_stt_backend if binding.role == "stt" else infer_tts_backend

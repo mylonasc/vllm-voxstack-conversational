@@ -8,6 +8,7 @@ without a GPU.
 from __future__ import annotations
 
 import json
+import shlex
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -73,6 +74,9 @@ class FakeState:
         self.loads: list[dict[str, object]] = []
         self.control_status = 202
         self.supervisor_keys: list[str | None] = []
+        self.gateway_keys: list[str | None] = []
+        self.inventory: object = {"object": "list", "managed": True, "data": []}
+        self.inventory_status = 200
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -99,6 +103,9 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/status":
             self.state.supervisor_keys.append(self.headers.get("X-Admin-Key"))
             self._send_json(self.state.status_code, self.state.status)
+        elif path == "/engines":
+            self.state.gateway_keys.append(self.headers.get("Authorization"))
+            self._send_json(self.state.inventory_status, self.state.inventory)
         elif path == "/logs":
             self._send_json(200, {"lines": self.state.logs})
         elif path == "/v1/models":
@@ -424,6 +431,8 @@ def test_info_omits_demo_links_when_unset(upstream) -> None:
 
 
 def test_catalog_marks_gateway_compatibility(upstream) -> None:
+    from factory.catalog import list_models
+
     _, url = upstream
     with TestClient(create_app(make_admin(url))) as client:
         payload = client.get("/api/catalog").json()
@@ -435,6 +444,45 @@ def test_catalog_marks_gateway_compatibility(upstream) -> None:
     assert models["Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"]["tts"]
     assert models["Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"]["gateway_compatible"]
     assert models["Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"]["family"] == "qwen3-tts"
+    assert set(models) == {item.id for item in list_models() if item.role in {"stt", "tts"}}
+    assert models[VOXTRAL_ID]["supervisor_loadable"] is True
+    assert models["mistralai/Voxtral-4B-TTS-2603"]["supervisor_loadable"] is False
+    libra = models["Ekam/Libra-TTS"]
+    assert libra["gateway_compatible"] is True and libra["supervisor_loadable"] is False
+    assert libra["factory_host_port"] == 8005
+
+
+def test_status_reads_gateway_inventory_with_separate_credentials(upstream) -> None:
+    state, url = upstream
+    ready = {"id": "libra-tts", "role": "tts", "runtime": "custom-harness", "status": "ready",
+             "model": "Ekam/Libra-TTS", "configured_model": "Ekam/Libra-TTS", "default": True}
+    mismatch = {"id": "qwen3-asr", "role": "stt", "runtime": "custom-harness", "status": "model_mismatch",
+                "model": "Qwen/Qwen3-ASR-1.7B-hf", "configured_model": "Qwen/Qwen3-ASR-0.6B-hf",
+                "status_detail": "The configured model is missing."}
+    state.inventory = {"data": [{**ready, "base_url": "http://private-engine:8005"}, mismatch], "managed": True}
+    settings = make_admin(url, gateway_inventory_url=url + "/", gateway_inventory_api_key="gateway-key",
+                          admin_api_key="admin-key")
+    with TestClient(create_app(settings)) as client:
+        response = client.get("/api/status", headers={"X-Admin-Key": "admin-key"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["gateway"] == {"configured": True, "reachable": True, "managed": True, "engines": [ready, mismatch]}
+    assert state.gateway_keys == ["Bearer gateway-key"]
+    assert body["active_model"] == "org/model-a"  # legacy supervisor state is independent
+
+
+@pytest.mark.parametrize(("code", "payload", "error"), [
+    (401, {}, "Gateway inventory returned HTTP 401."),
+    (200, {"data": None}, "Gateway returned an invalid inventory."),
+])
+def test_gateway_inventory_failure_does_not_hide_supervisor_status(upstream, code, payload, error) -> None:
+    state, url = upstream
+    state.inventory_status = code
+    state.inventory = payload
+    with TestClient(create_app(make_admin(url, gateway_inventory_url=url))) as client:
+        reply = client.get("/api/status").raise_for_status().json()
+    assert reply["gateway"] == {"configured": True, "reachable": False, "engines": [], "error": error}
+    assert reply["supervisor"]["reachable"] is True
 
 
 def test_logs_are_truncated_to_requested_lines(upstream) -> None:
@@ -696,4 +744,22 @@ def test_custom_preview_is_not_a_supervisor_load(upstream) -> None:
         response = client.post("/api/models/plan", json={"model": "Systran/faster-whisper-base"})
     assert response.status_code == 200
     assert [step["kind"] for step in response.json()["actions"]] == ["start_service", "wait_ready"]
+    assert state.calls == []
+
+
+@pytest.mark.parametrize(("model", "slot", "other", "device"), [
+    ("Ekam/Libra-TTS", "tts", "stt", "cpu"),
+    ("CohereLabs/cohere-transcribe-2.0-vllm", "stt", "tts", "cuda"),
+])
+def test_custom_preview_commands_pin_the_role_and_exact_device(upstream, model, slot, other, device) -> None:
+    state, url = upstream
+    with TestClient(create_app(make_admin(url))) as client:
+        preview = client.post("/api/models/plan", json={"model": model, "engine": slot}).raise_for_status().json()
+    generate, start = preview["compose_commands"]
+    args = shlex.split(generate)
+    assert args[:5] == ["PYTHONPATH=.", "python", "-m", "factory", "up"]
+    assert args[args.index(f"--{slot}") + 1] == model
+    assert args[args.index(f"--{other}") + 1] == ""
+    assert args[args.index(f"--{slot}-device") + 1] == device
+    assert start.endswith("up -d --build api")
     assert state.calls == []

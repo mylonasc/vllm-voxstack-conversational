@@ -1,8 +1,7 @@
 """Static model catalog (S01).
 
-Merges apps/admin/catalog.py entries with engines/*/capability.json families
-missing from the admin list (granite, qwen3-asr, nemotron, libra, pocket,
-faster-whisper). Ports come from engines/ports.py (single source of truth);
+Lists resident and custom speech models, with capabilities read from
+engines/*/capability.json. Ports come from engines/ports.py (single source of truth);
 gateway mirror app/config.py:ENGINE_PORT_DEFAULTS is asserted in tests.
 
 Read-only in S01: list_models() / get_model(). No selection logic yet.

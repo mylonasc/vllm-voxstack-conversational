@@ -168,6 +168,9 @@ def test_binding_rejects_wrong_model_and_batch_only_websocket(bound_client) -> N
 
 def test_loading_default_does_not_dispatch(bound_client) -> None:
     STATE["ready"] = 503
+    inventory = bound_client.get("/engines").json()
+    assert inventory["managed"] is True
+    assert all(row["status_detail"] == "Readiness probe returned HTTP 503." for row in inventory["data"])
     assert bound_client.get("/v1/models").json()["data"] == []
     assert bound_client.get("/ready").json()["engines"]["libra-tts"] == "loading"
     reply = bound_client.post("/v1/audio/speech", json={"input": "hello"})

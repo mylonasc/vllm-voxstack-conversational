@@ -6,10 +6,12 @@ Shared validation for plan previews and supervisor loads.
 from __future__ import annotations
 
 from dataclasses import replace
+from shlex import join
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
     from .controller import Selection
+    from .spec import ModelSpec
 
 _TTS_ENGINES = {"tts", "qwen", "qwen3-tts"}
 
@@ -45,6 +47,11 @@ def is_tts_engine(value: object) -> bool:
         return admin_slot(value) == "tts"
     except ValueError:
         return False
+
+
+def supervisor_supports(spec: ModelSpec, slot: str) -> bool:
+    recipe = {"stt": ("vllm", "voxtral"), "tts": ("vllm-omni", "qwen3-tts")}.get(slot)
+    return spec.role == slot and (spec.runtime, spec.family) == recipe
 
 
 def admin_load_to_selection(payload: dict) -> Selection:
@@ -107,9 +114,9 @@ def supervisor_load_payload(payload: dict, selection: Selection) -> dict:
         raise InvalidAdminModel(f"model {model!r} has role {spec.role!r}; the {slot} slot requires {slot!r}")
     if spec.runtime == "custom-harness":
         raise ValueError(f"model {model!r} is a custom-harness engine; use the factory plan and Compose workflow")
-    runtime, family = ("vllm", "voxtral") if slot == "stt" else ("vllm-omni", "qwen3-tts")
-    if (spec.runtime, spec.family) != (runtime, family):
+    if not supervisor_supports(spec, slot):
         raise InvalidAdminModel(f"model {model!r} has no {slot} supervisor recipe")
+    family = spec.family
     for key in ("model_family", "family"):
         if key in payload:
             value = payload[key]
@@ -151,7 +158,7 @@ def admin_load_to_actions(payload: dict) -> dict:
         else:
             sel = replace(sel, stt_overrides=overrides)
     actions = plan(sel)
-    return {
+    preview = {
         "selection": {
             "stt_id": sel.stt_id,
             "tts_id": sel.tts_id,
@@ -163,6 +170,18 @@ def admin_load_to_actions(payload: dict) -> dict:
         },
         "actions": [{"kind": a.kind, "detail": a.detail} for a in actions],
     }
+    if spec is not None and spec.runtime == "custom-harness":
+        launch = next(action.detail for action in actions if action.kind == "start_service")
+        # Pass an explicit empty slot: omitting either flag would select its
+        # CLI default resident and could silently introduce a GPU workload.
+        device_flag = "--tts-device" if sel.tts_id else "--stt-device"
+        preview["compose_commands"] = [
+            "PYTHONPATH=. " + join(["python", "-m", "factory", "up",
+                                    "--stt", sel.stt_id or "", "--tts", sel.tts_id or "",
+                                    device_flag, launch["device"], "--out", "compose.factory.yaml"]),
+            "docker compose -p voxstack-local -f deploy/compose.yaml -f compose.factory.yaml up -d --build api",
+        ]
+    return preview
 
 
 __all__ = [

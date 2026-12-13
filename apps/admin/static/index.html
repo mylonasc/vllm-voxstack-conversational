@@ -43,7 +43,7 @@
 
       <section class="card span-2" aria-labelledby="model-heading">
         <div class="card-head">
-          <h2 id="model-heading">Active model</h2>
+          <h2 id="model-heading">Resident STT supervisor</h2>
           <span id="phase-pill" class="pill pill-muted">unknown</span>
         </div>
         <div class="active-model">
@@ -54,8 +54,8 @@
             </div>
           </div>
           <div class="button-row">
-            <button id="restart-btn" class="btn" type="button">Restart</button>
-            <button id="unload-btn" class="btn btn-danger" type="button">
+            <button id="restart-btn" class="btn" type="button" disabled>Restart</button>
+            <button id="unload-btn" class="btn btn-danger" type="button" disabled>
               Unload
             </button>
           </div>
@@ -106,10 +106,24 @@
         </dl>
       </section>
 
+      <section class="card span-2" aria-labelledby="inventory-heading">
+        <div class="card-head">
+          <h2 id="inventory-heading">Gateway engine status</h2>
+          <span class="muted small">Observed by the gateway, not inferred from the catalog</span>
+        </div>
+        <p id="inventory-message" class="muted small" role="status">Loading inventory…</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Engine</th><th>Status</th><th>Configured model</th><th>Observed model</th><th>Detail</th></tr></thead>
+            <tbody id="inventory-body"></tbody>
+          </table>
+        </div>
+      </section>
+
       <section class="card span-2" aria-labelledby="catalog-heading">
         <div class="card-head">
           <h2 id="catalog-heading">Model catalog</h2>
-          <span class="muted small">Load replaces the running model</span>
+          <span class="muted small">Installable models; custom engines can be previewed but not started here</span>
         </div>
         <div class="table-wrap">
           <table>
@@ -129,10 +143,17 @@
         </div>
       </section>
 
+      <section id="plan-card" class="card span-2 hidden" aria-labelledby="plan-heading">
+        <div class="card-head"><h2 id="plan-heading">Local deployment preview</h2></div>
+        <p id="plan-message" role="status"></p>
+        <pre id="plan-actions" class="logs" hidden></pre>
+        <pre id="plan-output" class="logs" hidden></pre>
+      </section>
+
       <section class="card span-2" aria-labelledby="load-heading">
         <div class="card-head">
-          <h2 id="load-heading">Load custom model</h2>
-          <span class="muted small">Any Hugging Face id served by vLLM</span>
+          <h2 id="load-heading">Load a resident model</h2>
+          <span class="muted small">Catalog models with a compatible supervisor recipe</span>
         </div>
         <form id="load-form" class="form-grid">
           <label class="span-2">
@@ -189,10 +210,10 @@
             </select>
           </label>
           <div class="span-2 button-row">
-            <button class="btn btn-primary" type="submit">Load model</button>
+            <button id="load-submit" class="btn btn-primary" type="submit" disabled>Load model</button>
             <span class="muted small">
               The current process stops before the new one starts.
-              Qwen3-TTS loads replace the STT engine and vice versa.
+              For custom engines, use the catalog's Preview plan action.
             </span>
           </div>
           <p id="engine-hint" class="message hidden span-2" role="status"></p>

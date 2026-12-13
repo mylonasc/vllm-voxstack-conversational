@@ -93,8 +93,11 @@ when starting a factory-selected stack. The override uses `!override`
 (Docker Compose 2.24.4 or later) to prevent dependencies from bringing back
 unselected services. This controls what starts, not what is already running;
 stop the previous stack before switching to a selection that needs the GPU.
-The admin dashboard previews the same plan without applying it at
-`POST /api/models/plan`.
+The admin dashboard's **Preview plan** action shows the selected custom model's
+factory actions and commands for a single-role Compose deployment. It never
+executes those commands or switches the active project. Use an unused project
+name, check port/GPU conflicts before starting it, and use the CLI workflow
+above to select both STT and TTS.
 
 The default device, `auto`, chooses CUDA for the vLLM residents and Cohere,
 and CPU for the other custom engines. Explicit unsupported requests fail

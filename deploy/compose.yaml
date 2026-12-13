@@ -207,6 +207,8 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       # When set, every /api/* call needs this key (X-Admin-Key or Bearer).
       ADMIN_API_KEY: ${ADMIN_API_KEY:-}
+      GATEWAY_INVENTORY_URL: http://api:8100
+      GATEWAY_INVENTORY_API_KEY: ${SERVICE_API_KEY:-}
       # Supervisor control planes, reachable only on the Compose network.
       SUPERVISOR_URL: http://vllm:8001
       SUPERVISOR_TTS_URL: ${SUPERVISOR_TTS_URL:-http://vllm-tts:8001}
