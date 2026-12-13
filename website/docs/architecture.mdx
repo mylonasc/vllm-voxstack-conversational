@@ -32,8 +32,8 @@ infers the family from the model id).
 
 ## Engine map
 
-Every serving family — the two vLLM residents plus the seven custom harness
-engines — one container each behind the gateway `/engines/*` proxy:
+Every serving family — the two vLLM residents plus the seven custom engines —
+runs in its own container behind the gateway's canonical speech routes:
 
 <img src={useBaseUrl("/img/architecture-engines.svg")} alt="VoxStack engine map: models, canonical host ports, images, device policy" width="100%" />
 
@@ -78,7 +78,7 @@ non-resident STT/TTS probes.
 | --- | --- | --- |
 | Admin dashboard | `http://localhost:8101` | Engine metrics, model catalog, load/unload, logs, and the **Demos & pipeline** card linking everything below |
 | Gateway API docs | `http://localhost:8100/docs` | Interactive Swagger for every endpoint |
-| STT demo | `http://localhost:5173/` (`python -m http.server 5173 -d examples/browser`) | Microphone → `/v1/stream` transcription |
+| STT demo | `http://localhost:5173/` (`python -m http.server 5173 -d examples/browser`) | Microphone → `/v1/stream`, or audio file → `/v1/audio/transcriptions`, according to engine capabilities |
 | TTS demo | `http://localhost:5173/tts.html` | Text → `/v1/audio/speech` with playback |
 | Agent demo | `http://localhost:5173/agent.html` | Full modular pipeline client (`/ws` + `/events` on `:8103`) |
 | Python clients | `examples/python/` | `mic_stream.py`, `file_transcribe.py`, `tts_synthesize.py` |
