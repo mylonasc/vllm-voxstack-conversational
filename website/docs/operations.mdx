@@ -90,6 +90,20 @@ cache (`VOXSTACK_HF_CACHE`, default the `voxstack-hf-cache` volume), so
 re-runs never re-download gigabytes. Gated weights need `HF_TOKEN` in the
 environment. The vLLM pair keeps its own compose `hf-cache` volume.
 
+## CPU-only CI tests
+
+The Python CI job uses Python 3.12 and installs the same pinned Pipecat
+dependency as the agent image. Its agent tests use fakes and need no speech
+models, GPU, or OpenAI key. To reproduce the job in a Python 3.12 environment:
+
+```bash
+python -m pip install -r requirements-dev.txt -r deploy/requirements-agent.txt
+python -m pytest --cov=app --cov=apps --cov=factory --cov-report=term --cov-fail-under=85
+```
+
+The lightweight README badge omits `apps.agent` so it can be refreshed in a
+local environment without Pipecat.
+
 ## CPU app image smoke test
 
 ```bash

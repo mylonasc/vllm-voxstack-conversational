@@ -306,23 +306,23 @@ uv pip install --python .venv/bin/python -r requirements-dev.txt
 .venv/bin/python -m compileall -q app apps factory tests examples/python scripts
 ```
 
-Coverage (`app`, `apps.admin`, `apps.supervisor`, `factory`; `apps.agent` runs in its own image) is measured with
-`pytest-cov`, also run in CI (`.github/workflows/ci.yml`). The badge in
-`docs/coverage.svg` is generated from a real run — refresh it with:
+The lightweight coverage badge measures `app`, `apps.admin`, `apps.supervisor`,
+and `factory`. To reproduce that measurement:
 
 ```bash
 .venv/bin/python -m pytest --cov=app --cov=apps.admin --cov=apps.supervisor --cov=factory --cov-report=term -q
 ```
 
 Typing (`docs/typing.svg`) is the share of annotated parameters and return
-annotations over the same packages, counted with stdlib `ast` (no type
+annotations across `app`, `apps`, and `factory`, counted with stdlib `ast` (no type
 checker required). Both badges refresh together via
 `scripts/update_badges.sh` — run it before pushing a PR that changes tests
 or annotations.
 
-The Pipecat agent tests need `pipecat-ai` (installed in the agent image, not
-the gateway venv): they skip here and run with the agent image's interpreter
-(`tests/test_agent.py`, `tests/test_observe.py`, currently 16 passing).
+CI also installs `deploy/requirements-agent.txt` to run the CPU-only Pipecat
+tests. Its coverage check includes the agent and requires 85% across `app`,
+`apps`, and `factory`. See the [CI test setup](https://mylonasc.github.io/vllm-voxstack-conversational/operations#cpu-only-ci-tests)
+to reproduce it locally.
 
 The WAV conversion test is skipped automatically when `ffmpeg` is unavailable.
 The admin and supervisor tests use a fake supervisor/vLLM and need no GPU. The
@@ -378,4 +378,3 @@ deploy/      compose stack, Dockerfiles, requirements, .env.example
 spikes/      time-boxed experiments (never imported by serving code)
 docs/        architecture SVGs (single-sourced to the docs site), contracts
 ```
-
