@@ -30,6 +30,13 @@ of model per engine comes from container parameters (`MODEL` /
 `MODEL_FAMILY` for STT, `TTS_MODEL` / `TTS_MODEL_FAMILY` for TTS, `auto`
 infers the family from the model id).
 
+## Engine map
+
+Every serving family — the two vLLM residents plus the seven custom harness
+engines — one container each behind the gateway `/engines/*` proxy:
+
+<img src={useBaseUrl("/img/architecture-engines.svg")} alt="VoxStack engine map: models, canonical host ports, images, device policy" width="100%" />
+
 ## Request paths
 
 - **Realtime STT** — browser mic → `WS /v1/stream` (raw PCM in, JSON events
