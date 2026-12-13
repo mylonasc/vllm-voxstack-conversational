@@ -321,10 +321,10 @@ or annotations.
 
 CI also installs `deploy/requirements-agent.txt` to run the CPU-only Pipecat
 tests. Its coverage check includes the agent and requires 85% across `app`,
-`apps`, and `factory`. The test job uploads the Cobertura report to GitHub
-Code Quality, which feeds the coverage merge gate. See the [CI test
+`apps`, and `factory`. The 85% bar is enforced by `--cov-fail-under=85` in
+the test job. See the [CI test
 setup](https://mylonasc.github.io/vllm-voxstack-conversational/operations#cpu-only-ci-tests)
-to reproduce it locally, including the one-time Code Quality enablement.
+to reproduce it locally.
 
 The WAV conversion test is skipped automatically when `ffmpeg` is unavailable.
 The admin and supervisor tests use a fake supervisor/vLLM and need no GPU. The

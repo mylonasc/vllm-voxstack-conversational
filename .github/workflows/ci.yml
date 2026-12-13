@@ -7,12 +7,8 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
-    # `code-quality: write` lets the upload step below send the Cobertura
-    # report to GitHub Code Quality, which feeds the `code_coverage`
-    # ruleset gate. `contents: read` is all the checkout needs.
     permissions:
       contents: read
-      code-quality: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -32,17 +28,12 @@ jobs:
         run: ruff check app apps factory tests examples/python scripts
       - name: Test with coverage
         run: pytest --cov=app --cov=apps --cov=factory --cov-report=term --cov-report=xml:coverage.xml --cov-fail-under=85 -q
-      # Feeds the `code_coverage` ruleset gate (minimum 85). Requires GitHub
-      # Code Quality to be enabled on the repo (Settings -> Code security ->
-      # Code Quality); until then this step fails loudly rather than merging
-      # blind. Skipped for fork PRs, whose tokens cannot write coverage.
-      - name: Upload coverage report
-        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-        uses: actions/upload-code-coverage@v1
-        with:
-          file: coverage.xml
-          language: Python
-          label: code-coverage/pytest
+      # NOTE: coverage.xml is generated for local inspection only. Uploading
+      # it to GitHub Code Quality (actions/upload-code-coverage) and the
+      # native code_quality / code_coverage ruleset gates were removed:
+      # Code Quality is not provisioned for this account, so the upload
+      # endpoint 404s and the gates could never evaluate. The 85% bar is
+      # enforced here instead, by --cov-fail-under above.
 
   browser-demos:
     runs-on: ubuntu-latest
