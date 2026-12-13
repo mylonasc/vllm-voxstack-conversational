@@ -39,9 +39,12 @@ Auth when `ADMIN_API_KEY` is set: `X-Admin-Key: <key>` or
 | GET | `/api/status` | Supervisor + vLLM aggregation (both engines, metrics) |
 | GET | `/api/logs` | Engine log tail (`?engine=stt\|tts&lines=N`) |
 | GET | `/api/catalog` | Multi-model catalog with gateway compatibility |
-| POST | `/api/models/load` | Load a vLLM/vLLM-Omni model (`{"model", "engine"?}` + supervisor overrides). Custom-harness ids are rejected (400) with factory guidance; unknown `engine` values are rejected; role mismatches are 422. Rejected loads never touch a supervisor. |
+| POST | `/api/models/load` | Load a catalog model with a vLLM/vLLM-Omni recipe for that slot (`{"model", "engine"?}` + supervisor overrides). Custom-harness IDs and invalid slot or override values are rejected (400). Unknown models and incompatible recipes return 422. Rejected loads never touch a supervisor. |
 | POST | `/api/models/plan` | Dry-run preview of a load (factory actions, 400/422 on bad input) |
 | POST | `/api/models/unload` | Stop the engine, free the GPU |
 | POST | `/api/models/restart` | Restart with current arguments |
 
-Target the TTS engine with `"engine": "tts"`; omit it for STT.
+Target the TTS engine with `"engine": "tts"`; omit it for STT. Plan preview
+validates the same slot and supervisor overrides without contacting a
+supervisor. A custom engine may appear in a plan, but the admin load route
+will not apply it; use the factory Compose workflow instead.

@@ -1,10 +1,15 @@
 """Admin bridge (S09): translate admin load payloads to factory selections.
 
-Stdlib-only. Mirrors ``apps/admin/main.py::_is_tts_engine`` so the dry-run
-``POST /api/models/plan`` path and the offline CLI agree on slot routing.
+Shared validation for plan previews and supervisor loads.
 """
 
 from __future__ import annotations
+
+from dataclasses import replace
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from .controller import Selection
 
 _TTS_ENGINES = {"tts", "qwen", "qwen3-tts"}
 
@@ -17,24 +22,36 @@ _OVERRIDE_KEYS = (
 )
 
 
-def is_tts_engine(value) -> bool:
-    """Return True when *value* names the TTS engine.
+class InvalidAdminModel(ValueError):
+    """The requested model is unknown or has no supported recipe for the slot."""
 
-    Accepts ``tts``, ``qwen``, ``qwen3-tts`` and the ``qwen3_tts``
-    underscore spelling (mirrors ``admin.main._is_tts_engine``).
-    """
+
+def admin_slot(value: object) -> Literal["stt", "tts"]:
+    """Resolve documented aliases; only an omitted or blank slot defaults to STT."""
+    if value is None:
+        return "stt"
+    if isinstance(value, str):
+        text = value.strip().lower().replace("_", "-")
+        if text in _TTS_ENGINES:
+            return "tts"
+        if text in {"", "stt", "voxtral"}:
+            return "stt"
+    raise ValueError(f"unknown engine {value!r}: expected 'stt' (or 'voxtral') or 'tts' (or 'qwen3-tts')")
+
+
+def is_tts_engine(value: object) -> bool:
+    """Return whether *value* is a recognized TTS alias."""
     try:
-        text = str(value or "").strip().lower().replace("_", "-")
-    except Exception:
+        return admin_slot(value) == "tts"
+    except ValueError:
         return False
-    return text in _TTS_ENGINES or text == "qwen3-tts"
 
 
-def admin_load_to_selection(payload: dict):
+def admin_load_to_selection(payload: dict) -> Selection:
     """Translate an admin ``/load`` payload to a factory :class:`Selection`.
 
     ``payload`` may contain ``model`` (required), ``engine`` (optional;
-    TTS-ish values route to the TTS slot, anything else to STT), plus the
+    recognized slot alias), plus the
     optional supervisor overrides ``max_model_len`` /
     ``kv_cache_memory_bytes`` / ``gpu_memory_utilization`` /
     ``compilation_config`` / ``extra_args`` which are passed as
@@ -42,7 +59,7 @@ def admin_load_to_selection(payload: dict):
     ``"gpt-4o"``.
 
     Raises:
-        ValueError: when ``model`` is absent or blank.
+        ValueError: when ``model`` is absent or blank or the engine is invalid.
     """
     from factory.controller import Selection
 
@@ -52,7 +69,7 @@ def admin_load_to_selection(payload: dict):
     if not isinstance(model, str) or not model.strip():
         raise ValueError("model is required")
     model_id = model.strip()
-    tts = is_tts_engine(payload.get("engine"))
+    tts = admin_slot(payload.get("engine")) == "tts"
     overrides: dict = {}
     for key in _OVERRIDE_KEYS:
         if key in payload:
@@ -79,6 +96,37 @@ def admin_load_to_selection(payload: dict):
     )
 
 
+def supervisor_load_payload(payload: dict, selection: Selection) -> dict:
+    """Validate a catalog-backed supervisor recipe without replacing its defaults."""
+    from apps.supervisor.vllm_supervisor import LoadOptions, normalize_family
+
+    from .catalog import get_model
+
+    slot = "tts" if selection.tts_id is not None else "stt"
+    model = selection.tts_id if slot == "tts" else selection.stt_id
+    spec = get_model(model) if model is not None else None
+    if spec is None:
+        raise InvalidAdminModel(f"unknown {slot} model {model!r}; see the factory catalog")
+    if spec.role != slot:
+        raise InvalidAdminModel(f"model {model!r} has role {spec.role!r}; the {slot} slot requires {slot!r}")
+    if spec.runtime == "custom-harness":
+        raise ValueError(f"model {model!r} is a custom-harness engine; use the factory plan and Compose workflow")
+    runtime, family = ("vllm", "voxtral") if slot == "stt" else ("vllm-omni", "qwen3-tts")
+    if (spec.runtime, spec.family) != (runtime, family):
+        raise InvalidAdminModel(f"model {model!r} has no {slot} supervisor recipe")
+    for key in ("model_family", "family"):
+        if key in payload:
+            value = payload[key]
+            if not isinstance(value, str) or normalize_family(value, spec.id) != family:
+                raise ValueError(f"model {model!r} requires model_family {family!r}")
+    overrides = selection.tts_overrides if slot == "tts" else selection.stt_overrides
+    args = {**(overrides or {}), "model": spec.id, "model_family": family}
+    # Run the same validation as /load but only forward fields the user set;
+    # absent overrides must continue to inherit the running supervisor's config.
+    checked = LoadOptions.from_payload(args, args).as_dict()
+    return {key: checked[key] for key in args}
+
+
 def admin_load_to_actions(payload: dict) -> dict:
     """Validate *payload* and return a JSON-serializable plan preview.
 
@@ -87,12 +135,25 @@ def admin_load_to_actions(payload: dict) -> dict:
     Propagates :exc:`ValueError` for a missing/blank ``model`` (caller
     maps it to HTTP 400).
     """
-    from factory.controller import plan, validate
+    from .catalog import get_model
+    from .controller import plan, validate
 
     sel = admin_load_to_selection(payload)
     errors = validate(sel)
     if errors:
         return {"errors": errors}
+    model_id = sel.tts_id or sel.stt_id
+    spec = get_model(model_id) if model_id is not None else None
+    if spec is not None and spec.runtime in {"vllm", "vllm-omni"}:
+        try:
+            checked = supervisor_load_payload(payload, sel)
+        except InvalidAdminModel as exc:
+            return {"errors": [{"code": "unsupported_capability", "message": str(exc)}]}
+        overrides = {key: checked[key] for key in _OVERRIDE_KEYS if key in checked} or None
+        if sel.tts_id is not None:
+            sel = replace(sel, tts_overrides=overrides)
+        else:
+            sel = replace(sel, stt_overrides=overrides)
     actions = plan(sel)
     return {
         "selection": {
@@ -110,6 +171,7 @@ def admin_load_to_actions(payload: dict) -> dict:
 
 __all__ = [
     "is_tts_engine",
+    "admin_slot",
     "admin_load_to_selection",
     "admin_load_to_actions",
 ]

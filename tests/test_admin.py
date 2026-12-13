@@ -21,6 +21,9 @@ from apps.admin.config import AdminSettings
 from apps.admin.main import create_app
 from apps.admin.metrics import parse_prometheus, summarize_metrics
 
+VOXTRAL_ID = "mistralai/Voxtral-Mini-4B-Realtime-2602"
+QWEN_TTS_ID = "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
+
 METRICS = """\
 # HELP vllm:num_requests_running Number of requests running.
 vllm:num_requests_running{engine="0",model_name="org/model-a"} 2.0
@@ -281,7 +284,7 @@ def test_control_routes_by_engine() -> None:
             assert (
                 client.post(
                     "/api/models/load",
-                    json={"model": "org/tts-model", "engine": "tts"},
+                    json={"model": QWEN_TTS_ID, "engine": "tts"},
                 ).status_code
                 == 202
             )
@@ -299,19 +302,19 @@ def test_control_routes_by_engine() -> None:
             )
             assert (
                 client.post(
-                    "/api/models/load", json={"model": "org/stt-model"}
+                    "/api/models/load", json={"model": VOXTRAL_ID}
                 ).status_code
                 == 202
             )
             assert client.get("/api/logs?engine=tts&lines=5").status_code == 200
 
     # TTS calls reached only the TTS supervisor, without the routing key.
-    assert tts_state.loads == [{"model": "org/tts-model"}]
+    assert tts_state.loads == [{"model": QWEN_TTS_ID, "model_family": "qwen3-tts"}]
     assert ("POST", "/load") in tts_state.calls
     assert ("POST", "/unload") in tts_state.calls
     assert ("POST", "/restart") in tts_state.calls
     assert ("GET", "/logs") in tts_state.calls
-    assert stt_state.loads == [{"model": "org/stt-model"}]
+    assert stt_state.loads == [{"model": VOXTRAL_ID, "model_family": "voxtral"}]
     assert ("POST", "/load") in stt_state.calls
     assert ("POST", "/unload") not in stt_state.calls
 
@@ -321,7 +324,7 @@ def test_tts_control_without_engine_is_rejected(upstream) -> None:
     with TestClient(create_app(make_single_engine_admin(url))) as client:
         assert (
             client.post(
-                "/api/models/load", json={"model": "org/x", "engine": "tts"}
+                "/api/models/load", json={"model": QWEN_TTS_ID, "engine": "tts"}
             ).status_code
             == 400
         )
@@ -446,12 +449,12 @@ def test_logs_are_truncated_to_requested_lines(upstream) -> None:
 
 def test_load_is_forwarded_to_supervisor(upstream) -> None:
     state, url = upstream
-    payload = {"model": "org/new-model", "max_model_len": 4096}
+    payload = {"model": VOXTRAL_ID, "max_model_len": 4096}
     with TestClient(create_app(make_admin(url))) as client:
         response = client.post("/api/models/load", json=payload)
 
     assert response.status_code == 202
-    assert state.loads == [payload]
+    assert state.loads == [{**payload, "model_family": "voxtral"}]
     assert ("POST", "/load") in state.calls
 
 
@@ -490,7 +493,7 @@ def test_control_errors_are_propagated(upstream) -> None:
     state, url = upstream
     state.control_status = 400
     with TestClient(create_app(make_admin(url))) as client:
-        response = client.post("/api/models/load", json={"model": "bad"})
+        response = client.post("/api/models/load", json={"model": VOXTRAL_ID})
 
     assert response.status_code == 400
 
@@ -639,5 +642,58 @@ def test_load_accepts_underscore_tts_alias(upstream) -> None:
         )
     assert response.status_code == 202
     assert state.loads == [
-        {"model": "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"}
+        {"model": QWEN_TTS_ID, "model_family": "qwen3-tts"}
     ]
+
+
+@pytest.mark.parametrize(
+    ("payload", "status"),
+    [
+        ({"model": VOXTRAL_ID, "engine": "bogus"}, 400),
+        ({"model": VOXTRAL_ID, "engine": 1}, 400),
+        ({"model": VOXTRAL_ID, "model_family": "qwen3-tts"}, 400),
+        ({"model": VOXTRAL_ID, "model_family": "auto", "family": "qwen3-tts"}, 400),
+        ({"model": VOXTRAL_ID, "gpu_memory_utilization": 4}, 400),
+        ({"model": "no/such-model"}, 422),
+        ({"model": "mistralai/Voxtral-4B-TTS-2603", "engine": "tts"}, 422),
+    ],
+)
+def test_plan_and_load_reject_the_same_invalid_inputs(upstream, payload, status) -> None:
+    state, url = upstream
+    with TestClient(create_app(make_admin(url))) as client:
+        for action in ("plan", "load"):
+            response = client.post(f"/api/models/{action}", json=payload)
+            assert response.status_code == status, response.text
+    assert state.calls == []
+    assert state.status["model"] == "org/model-a"
+
+
+def test_malformed_control_slots_are_400(upstream) -> None:
+    state, url = upstream
+    with TestClient(create_app(make_admin(url))) as client:
+        for action in ("unload", "restart"):
+            assert client.post(f"/api/models/{action}", json={"engine": 1}).status_code == 400
+    assert state.calls == []
+
+
+def test_catalog_failure_does_not_forward_load(upstream, monkeypatch) -> None:
+    import factory.catalog
+
+    def unavailable(_model_id: str) -> None:
+        raise RuntimeError("catalog unavailable")
+
+    monkeypatch.setattr(factory.catalog, "get_model", unavailable)
+    state, url = upstream
+    with TestClient(create_app(make_admin(url)), raise_server_exceptions=False) as client:
+        response = client.post("/api/models/load", json={"model": VOXTRAL_ID})
+    assert response.status_code == 500
+    assert state.calls == []
+
+
+def test_custom_preview_is_not_a_supervisor_load(upstream) -> None:
+    state, url = upstream
+    with TestClient(create_app(make_admin(url))) as client:
+        response = client.post("/api/models/plan", json={"model": "Systran/faster-whisper-base"})
+    assert response.status_code == 200
+    assert [step["kind"] for step in response.json()["actions"]] == ["start_service", "wait_ready"]
+    assert state.calls == []

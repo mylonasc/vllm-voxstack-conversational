@@ -36,6 +36,15 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from factory.admin_bridge import (
+    InvalidAdminModel,
+    admin_load_to_actions,
+    admin_load_to_selection,
+    admin_slot,
+    is_tts_engine,
+    supervisor_load_payload,
+)
+
 from . import __version__
 from .catalog import catalog
 from .config import AdminSettings, get_settings
@@ -69,7 +78,7 @@ def _detail(response: httpx.Response) -> str:
 
 
 def _unreachable_detail(
-    current: AdminSettings, engine: str | None, supervisor_url: str, exc: Exception
+    engine: object, supervisor_url: str, exc: Exception
 ) -> str:
     """Explain a dead engine supervisor in operator terms.
 
@@ -80,104 +89,12 @@ def _unreachable_detail(
     """
 
     service = urlparse(supervisor_url).hostname or "supervisor"
-    label = "TTS" if _is_tts_engine(engine) else "STT"
+    label = "TTS" if is_tts_engine(engine) else "STT"
     return (
         f"{label} engine supervisor unreachable at {supervisor_url} ({exc}) — "
         f"is the {service} service running? "
         f"Start it with `docker compose up -d {service}`."
     )
-
-
-_TTS_ENGINE_ALIASES = {"tts", "qwen", "qwen3-tts"}
-_STT_ENGINE_ALIASES = {"stt", "voxtral"}
-
-
-def _normalize_engine(value: str | None) -> str:
-    return (value or "").strip().lower().replace("_", "-")
-
-
-def _is_tts_engine(engine: str | None) -> bool:
-    return _normalize_engine(engine) in _TTS_ENGINE_ALIASES
-
-
-def _is_stt_engine(engine: str | None) -> bool:
-    text = _normalize_engine(engine)
-    return text in _STT_ENGINE_ALIASES or text == ""
-
-
-def _validate_engine_param(engine: str | None) -> str:
-    """Return "stt"|"tts" for a valid engine selector, else raise 400.
-
-    Empty/None defaults to the STT slot (back-compat). Unknown values are
-    rejected instead of silently defaulting to STT.
-    """
-    if _is_tts_engine(engine):
-        return "tts"
-    if _is_stt_engine(engine):
-        return "stt"
-    raise HTTPException(
-        status_code=400,
-        detail=(
-            f"unknown engine {engine!r}: expected 'stt' (or 'voxtral') "
-            "or 'tts' (or 'qwen3-tts')"
-        ),
-    )
-
-
-def _validate_load_for_supervisor(payload: dict[str, Any], slot: str) -> None:
-    """Guard the vLLM supervisor control path (P0 safety).
-
-    Rejects catalog-known custom-harness models (they need ``factory up`` /
-    docker, never ``vllm serve``), role mismatches, and non-vLLM runtimes
-    before any supervisor HTTP call. Unknown ids fall through to the
-    supervisor (format-validated there) to preserve back-compat.
-    """
-    model = payload.get("model") if isinstance(payload, dict) else None
-    if not isinstance(model, str) or not model.strip():
-        raise HTTPException(status_code=400, detail="model is required")
-    model_id = model.strip()
-    try:
-        from factory.catalog import get_model
-    except ImportError:
-        return
-    try:
-        spec = get_model(model_id)
-    except Exception:
-        return
-    if spec is None:
-        return
-    runtime = getattr(spec, "runtime", None)
-    role = getattr(spec, "role", None)
-    if runtime == "custom-harness":
-        family = getattr(spec, "family", "custom")
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"model {model_id!r} is a custom-harness engine "
-                f"(family {family!r}): it cannot be loaded via the vLLM "
-                "supervisor. Use `python -m factory plan/up` and "
-                "`docker compose -f deploy/compose.yaml -f "
-                "compose.factory.yaml up -d` to start it, or pick a "
-                "vLLM/vLLM-Omni model for this slot."
-            ),
-        )
-    if runtime not in ("vllm", "vllm-omni"):
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"model {model_id!r} uses runtime {runtime!r}: only "
-                "'vllm'/'vllm-omni' models can be loaded via the supervisor."
-            ),
-        )
-    expected_role = "tts" if slot == "tts" else "stt"
-    if role != expected_role:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                f"model {model_id!r} has role {role!r} but the "
-                f"{slot.upper()} slot requires role {expected_role!r}."
-            ),
-        )
 
 
 def public_links(settings: AdminSettings) -> dict[str, str]:
@@ -453,7 +370,7 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
     # ------------------------------------------------------------------
     # Control
     # ------------------------------------------------------------------
-    def _supervisor_url_for(current: AdminSettings, engine: str | None) -> str:
+    def _supervisor_url_for(current: AdminSettings, engine: object) -> str:
         """Resolve which supervisor a control/logs call targets.
 
         ``engine="tts"`` (or ``qwen``/``qwen3-tts``) selects the dedicated
@@ -461,7 +378,10 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
         raise 400 instead of silently defaulting to STT.
         """
 
-        slot = _validate_engine_param(engine)
+        try:
+            slot = admin_slot(engine)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         if slot == "tts":
             if not current.supervisor_tts_url:
                 raise HTTPException(
@@ -489,7 +409,7 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
         except httpx.HTTPError as exc:
             raise HTTPException(
                 status_code=502,
-                detail=_unreachable_detail(current, engine, supervisor_url, exc),
+                detail=_unreachable_detail(engine, supervisor_url, exc),
             ) from exc
 
         body = _json_or_none(response)
@@ -507,15 +427,14 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
         request: Request,
         payload: dict[str, Any],
     ) -> JSONResponse:
-        # The payload may carry "engine": "tts" to target the TTS engine; it
-        # is stripped before forwarding to the supervisor. Guard first so a
-        # custom-harness id can never be misrouted into `vllm serve`.
-        body = dict(payload)
-        engine_raw = body.get("engine")
-        slot = _validate_engine_param(
-            engine_raw if isinstance(engine_raw, str) or engine_raw is None else str(engine_raw)
-        )
-        _validate_load_for_supervisor(body, slot)
+        try:
+            selection = admin_load_to_selection(payload)
+            body = supervisor_load_payload(payload, selection)
+        except InvalidAdminModel as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        body["engine"] = payload.get("engine")
         return await _forward_control(request, "/load", body)
 
     @app.post("/api/models/plan", dependencies=[Depends(require_admin)])
@@ -523,15 +442,7 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
         request: Request,
         payload: dict[str, Any] | None = None,
     ) -> JSONResponse:
-        # Dry-run preview: translate the load payload through the factory
-        # bridge without touching any supervisor. Additive only; the
-        # load/unload/restart forwarding path above is unchanged.
-        try:
-            from factory.admin_bridge import admin_load_to_actions
-        except ImportError as exc:
-            raise HTTPException(
-                status_code=501, detail="factory not installed"
-            ) from exc
+        # Dry-run preview: translate and validate without contacting a supervisor.
         try:
             result = admin_load_to_actions(dict(payload or {}))
         except ValueError as exc:
