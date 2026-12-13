@@ -67,8 +67,7 @@ Everything is environment variables in `.env` (copied from
 | `AGENT_VOICE_CLONING` | unset | Set to `true` for cloning-capable engines (enables sample recording) |
 | `AGENT_STT_MODEL` / `AGENT_TTS_MODEL` | unset (follow the engines) | Pin STT/TTS models instead of following admin switches |
 
-The full variable list lives in `deploy/.env.example` and the repo README's
-Configuration section.
+The full variable list lives in `deploy/.env.example`.
 
 ## Run
 
