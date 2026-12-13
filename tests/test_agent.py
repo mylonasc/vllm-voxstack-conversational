@@ -333,7 +333,7 @@ def test_clone_upload_needs_cloning_enabled() -> None:
     assert response.status_code == 400
 
 
-def test_clone_upload_round_trip() -> None:
+def test_clone_upload_is_not_advertised_or_accepted_even_if_configured() -> None:
     client = make_voice_client(voice_cloning=True)
     try:
         response = client.post(
@@ -341,15 +341,14 @@ def test_clone_upload_round_trip() -> None:
             files={"file": ("clone.wav", make_wav(32000, 16000), "audio/wav")},
             data={"name": "browser"},
         )
-        assert response.status_code == 201, response.text
-        voice = response.json()["voice"]
-        assert voice == "clone:c1"
+        assert response.status_code == 400, response.text
+        assert "cannot be resolved" in response.json()["detail"]
         listing = client.get("/v1/voices").json()
     finally:
         client.__exit__(None, None, None)
 
-    assert listing["cloned"][0]["name"] == "browser"
-    assert [item["voice"] for item in listing["cloned"]] == [voice]
+    assert listing["cloned"] == []
+    assert listing["voice_cloning"] is False
 
 
 def test_clone_upload_rejects_non_wav() -> None:
@@ -363,22 +362,6 @@ def test_clone_upload_rejects_non_wav() -> None:
         client.__exit__(None, None, None)
 
     assert response.status_code == 400
-
-
-def test_resolve_session_voice() -> None:
-    from apps.agent.main import resolve_session_voice
-    from apps.agent.voices import VoiceStore
-
-    settings = make_settings(tts_voices="ryan, Vivian")
-    store = VoiceStore()
-    store.add("browser", make_wav(32000, 16000))
-
-    assert resolve_session_voice(store, settings, None) == "ryan"
-    assert resolve_session_voice(store, settings, "Vivian") == "Vivian"
-    assert resolve_session_voice(store, settings, "clone:c1") is None
-    settings_cloning = make_settings(tts_voices="ryan", voice_cloning=True)
-    assert resolve_session_voice(store, settings_cloning, "clone:c1") == "clone:c1"
-    assert resolve_session_voice(store, settings, "Chelsie") is None
 
 
 def test_tts_service_uses_session_voice() -> None:

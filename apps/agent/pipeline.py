@@ -31,6 +31,7 @@ from pipecat.transports.websocket.fastapi import (
 )
 from pipecat.workers.runner import WorkerRunner
 
+from .capabilities import SessionSpeech
 from .config import AgentSettings
 from .observe import SessionObserver
 from .services import RawPcmSerializer, VoxStackSTTService, VoxStackTTSService
@@ -38,10 +39,10 @@ from .services import RawPcmSerializer, VoxStackSTTService, VoxStackTTSService
 logger = logging.getLogger(__name__)
 
 
-def create_services(settings: AgentSettings, voice: str | None = None):
+def create_services(settings: AgentSettings, speech: SessionSpeech | None = None):
     """Build the STT / LLM / TTS services for one session."""
 
-    stt = VoxStackSTTService(settings)
+    stt = VoxStackSTTService(settings, target=speech.stt if speech else None)
     llm = OpenAIResponsesLLMService(
         api_key=settings.openai_api_key,
         settings=OpenAIResponsesLLMService.Settings(
@@ -49,7 +50,7 @@ def create_services(settings: AgentSettings, voice: str | None = None):
             system_instruction=settings.system_prompt,
         ),
     )
-    tts = VoxStackTTSService(settings, voice=voice or settings.tts_voice)
+    tts = VoxStackTTSService(settings, voice=speech.voice if speech else None, target=speech.tts if speech else None)
     return stt, llm, tts
 
 
@@ -57,7 +58,8 @@ async def run_voice_session(
     websocket: WebSocket,
     settings: AgentSettings,
     session_id: str | None = None,
-    voice: str | None = None,
+    *,
+    speech: SessionSpeech | None = None,
 ) -> None:
     """Run a full voice pipeline on an already-accepted WebSocket."""
 
@@ -74,7 +76,7 @@ async def run_voice_session(
         ),
     )
 
-    stt, llm, tts = create_services(settings, voice)
+    stt, llm, tts = create_services(settings, speech)
 
     context = LLMContext()
     user_aggregator, assistant_aggregator = LLMContextAggregatorPair(

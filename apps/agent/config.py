@@ -60,9 +60,8 @@ class AgentSettings(BaseSettings):
     # names with a 400) — the dropdown exists precisely so operators can only
     # pick valid ones instead of discovering this per request.
     tts_voices: str = "ryan"
-    # Whether the TTS engine supports voice cloning from an audio prompt.
-    # When true the UI also offers recording a sample, stored server-side and
-    # selectable as clone:<id>. Qwen3-TTS CustomVoice does not clone.
+    # Retained for compatibility; uploads stay disabled until the selected
+    # engine can resolve agent clone references end to end.
     voice_cloning: bool = False
 
     @field_validator("voice_cloning", mode="before")

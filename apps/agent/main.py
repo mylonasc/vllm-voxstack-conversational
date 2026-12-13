@@ -2,8 +2,8 @@
 
 * ``GET  /health`` liveness
 * ``GET  /ready``  readiness (gateway reachable)
-* ``GET  /v1/voices``  fixed voice catalog + uploaded clone voices
-* ``POST /v1/voices``  upload a clone sample (only when voice cloning is on)
+* ``GET  /v1/speech-options`` ready session-compatible bindings
+* ``GET  /v1/voices`` default TTS voice catalog
 * ``WS   /ws``     one Pipecat voice pipeline per connection (raw 16 kHz PCM
   in, raw 16 kHz PCM out)
 """
@@ -21,11 +21,8 @@ from typing import Annotated
 import httpx
 from fastapi import (
     FastAPI,
-    File,
-    Form,
     Query,
     Request,
-    UploadFile,
     WebSocket,
     WebSocketDisconnect,
 )
@@ -33,33 +30,17 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from . import __version__
-from .capabilities import active_tts_capabilities, select_default_voice
+from .capabilities import (
+    active_tts_capabilities,
+    fetch_inventory,
+    fixed_endpoints,
+    select_default_voice,
+    select_session_speech,
+    speech_options,
+)
 from .config import AgentSettings, get_settings
 from .observe import SessionEvents
 from .pipeline import run_voice_session
-from .voices import VoiceStore, VoiceValidationError
-
-
-def resolve_session_voice(
-    store: VoiceStore, settings: AgentSettings, voice: str | None,
-    catalog: list[str] | None = None,
-) -> str | None:
-    """Resolve a ``?voice=`` override to a usable voice name, or None.
-
-    Accepts catalog names and ``clone:<id>`` ids of uploaded samples (only
-    when cloning is enabled); anything else is rejected so a typo like the
-    old default can never silently break synthesis again.
-    """
-
-    if not voice:
-        return select_default_voice(settings, catalog or [])
-    if voice in (catalog or settings.tts_voice_list):
-        return voice
-    clone_id = VoiceStore.split_clone_id(voice)
-    if clone_id is not None and settings.voice_cloning and store.get(clone_id):
-        return voice
-    logger.warning("Rejecting unknown voice %r", voice)
-    return None
 
 logger = logging.getLogger(__name__)
 
@@ -97,14 +78,12 @@ def create_app(settings: AgentSettings | None = None) -> FastAPI:
     app = FastAPI(
         title="VoxStack Agent",
         description=(
-            "Pipecat voice agent: gateway STT (Voxtral) + OpenAI LLM + "
-            "gateway TTS (Qwen3-TTS)."
+            "Pipecat voice agent: gateway batch STT + OpenAI LLM + gateway buffered TTS."
         ),
         version=__version__,
         lifespan=lifespan,
     )
     app.state.settings = settings
-    app.state.voice_store = VoiceStore()
 
     app.add_middleware(
         CORSMiddleware,
@@ -158,51 +137,39 @@ def create_app(settings: AgentSettings | None = None) -> FastAPI:
             )
         return JSONResponse(status_code=200, content={"status": "ready", "upstream": url})
 
+    @app.get("/v1/speech-options")
+    async def session_options(request: Request) -> JSONResponse:
+        fixed = fixed_endpoints(settings)
+        try:
+            rows = [] if all(fixed.values()) else await fetch_inventory(settings, request.app.state.http_client)
+        except RuntimeError as exc:
+            return JSONResponse(status_code=503, content={"detail": str(exc)})
+        options = speech_options(settings, rows)
+        return JSONResponse({
+            "fixed": fixed, "stt": [] if fixed["stt"] else options["stt"],
+            "tts": [] if fixed["tts"] else options["tts"],
+            "fixed_voices": settings.tts_voice_list if fixed["tts"] else [],
+            "fixed_voice": settings.tts_voice if fixed["tts"] else None,
+            "voice_cloning": False,
+        })
+
     @app.get("/v1/voices")
     async def list_voices(request: Request) -> dict[str, object]:
-        """Voice catalog for the UI dropdown, plus uploaded clone voices.
-
-        ``voices`` is the operator-configured fixed catalog (valid names for
-        the served TTS engine); ``cloned`` lists uploaded samples as
-        ``clone:<id>`` entries when voice cloning is enabled.
-        """
-
+        """Legacy default-voice listing for clients not using speech options."""
         settings: AgentSettings = request.app.state.settings
-        store: VoiceStore = request.app.state.voice_store
         tts_caps = await active_tts_capabilities(settings, request.app.state.http_client)
         catalog = list(tts_caps.get("voices") or [])
         voices = catalog or settings.tts_voice_list
         return {
             "voices": voices,
-            "cloned": store.list() if settings.voice_cloning else [],
-            "voice_cloning": settings.voice_cloning,
+            "cloned": [],
+            "voice_cloning": False,
             "current": select_default_voice(settings, catalog),
         }
 
-    @app.post("/v1/voices", status_code=201)
-    async def upload_voice(
-        request: Request,
-        file: Annotated[UploadFile, File()],
-        name: Annotated[str, Form()] = "",
-    ) -> dict[str, object]:
-        """Store a recorded sample as a clone voice (requires cloning on)."""
-
-        settings: AgentSettings = request.app.state.settings
-        if not settings.voice_cloning:
-            return JSONResponse(
-                status_code=400,
-                content={
-                    "detail": "voice cloning is disabled (set AGENT_VOICE_CLONING=true "
-                    "for a cloning-capable TTS engine)"
-                },
-            )
-        payload = await file.read()
-        store: VoiceStore = request.app.state.voice_store
-        try:
-            descriptor = store.add(name or file.filename or "sample", payload)
-        except VoiceValidationError as exc:
-            return JSONResponse(status_code=400, content={"detail": str(exc)})
-        return JSONResponse(status_code=201, content=descriptor)
+    @app.post("/v1/voices", status_code=400)
+    async def upload_voice() -> dict[str, str]:
+        return {"detail": "Agent voice cloning is unavailable: uploaded references cannot be resolved by the selected engine."}
 
     @app.get("/events")
     async def events(
@@ -234,17 +201,31 @@ def create_app(settings: AgentSettings | None = None) -> FastAPI:
         websocket: WebSocket,
         session: Annotated[str | None, Query(max_length=64)] = None,
         voice: Annotated[str | None, Query(max_length=64)] = None,
+        stt_engine: Annotated[str | None, Query(max_length=128)] = None,
+        tts_engine: Annotated[str | None, Query(max_length=128)] = None,
+        stt_model: Annotated[str | None, Query(max_length=256)] = None,
+        tts_model: Annotated[str | None, Query(max_length=256)] = None,
+        stt_language: Annotated[str | None, Query(max_length=32)] = None,
+        tts_language: Annotated[str | None, Query(max_length=32)] = None,
     ) -> None:
         if not settings.openai_api_key:
             await websocket.close(
                 code=1011, reason="OPENAI_API_KEY is not configured"
             )
             return
-        tts_caps = await active_tts_capabilities(settings, websocket.app.state.http_client)
-        voice_name = resolve_session_voice(websocket.app.state.voice_store, settings, voice,
-                                           list(tts_caps.get("voices") or []))
-        if voice_name is None:
-            await websocket.close(code=1008, reason=f"unknown voice {voice!r}")
+        try:
+            rows = [] if all(fixed_endpoints(settings).values()) else await fetch_inventory(settings, websocket.app.state.http_client)
+            speech = select_session_speech(
+                settings, speech_options(settings, rows), voice=voice,
+                stt_engine=stt_engine, stt_model=stt_model, stt_language=stt_language,
+                tts_engine=tts_engine, tts_model=tts_model, tts_language=tts_language,
+            )
+        except (ValueError, RuntimeError) as exc:
+            # Accept only to make the close reason visible to browsers. No
+            # pipeline is constructed or audio processed on this path.
+            await websocket.accept()
+            reason = str(exc).encode("utf-8")[:123].decode("utf-8", errors="ignore")
+            await websocket.close(code=1013 if isinstance(exc, RuntimeError) else 1008, reason=reason)
             return
         await websocket.accept()
         session_id = (session or "").strip() or None
@@ -252,7 +233,7 @@ def create_app(settings: AgentSettings | None = None) -> FastAPI:
             # A fresh id per Talk; re-registering drops any stale queue.
             SessionEvents.register(session_id)
         try:
-            await run_voice_session(websocket, settings, session_id, voice_name)
+            await run_voice_session(websocket, settings, session_id, speech=speech)
         except WebSocketDisconnect:
             logger.info("Voice WebSocket disconnected")
         except Exception:

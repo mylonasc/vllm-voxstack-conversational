@@ -37,3 +37,11 @@
   returned non-silent PCM synthesized by Libra. The cached-weight run passed
   in 33 seconds. Test containers, network, and temporary images were removed;
   the shared weight cache was preserved and no GPU engines were started.
+
+## Per-session speech selection (#68)
+
+- Re-ran the cached CPU acceptance with explicit Qwen3-ASR and Libra
+  engine/model selectors and the `nina` voice. A stale model assertion
+  closed with 1008 before a pipeline was started; a valid session completed
+  a real Pipecat turn. Chromium coverage with a mocked gateway verified
+  selection changes and the exact WebSocket query.

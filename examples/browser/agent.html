@@ -172,7 +172,7 @@
       <p class="lede">
         Talks to the Pipecat agent at <code>/ws</code> (16 kHz PCM in/out) and
         watches the pipeline on <code>/events</code>: microphone audio goes to
-        the Voxtral STT engine, GPT-4o replies, and the Qwen3-TTS engine speaks.
+         the selected STT engine, the LLM replies, and the selected TTS engine speaks.
         For plain transcription see the
         <a href="/index.html">realtime demo</a>; for one-shot synthesis the
         <a href="/tts.html">TTS demo</a>. Engines and models are managed in the
@@ -185,28 +185,22 @@
             Agent URL
             <input id="url" value="http://localhost:8103" />
           </label>
-          <label>
-            Voice
-            <select id="voice">
-              <option value="">loading voices…</option>
-            </select>
-          </label>
-          <label id="record-wrap" hidden>
-            <span>&nbsp;</span>
-            <button id="record-voice" class="secondary" type="button">Clone voice from mic (5 s)</button>
-            <span id="record-status" class="note"></span>
-          </label>
+           <label>STT engine <select id="stt-engine"></select></label>
+           <label id="stt-language-field" hidden>STT language <select id="stt-language"></select></label>
+           <label>TTS engine <select id="tts-engine"></select></label>
+           <label id="tts-language-field" hidden>TTS language <select id="tts-language"></select></label>
+           <label id="voice-field" hidden>Voice <select id="voice"></select></label>
         </div>
         <div class="actions">
-          <button id="start">Talk</button>
+           <button id="start" disabled>Talk</button>
+           <button id="refresh-engines" class="secondary" type="button">Refresh engines</button>
           <button id="stop" class="secondary" disabled>Hang up</button>
           <span id="status" class="status">Idle</span>
           <div class="orb" id="orb"></div>
         </div>
         <p class="note">
-          One browser tab at a time: the agent serves a single client per
-          process. Grant microphone access, press Talk, and speak. The bot
-          greets you first.
+           Engine, model, and voice choices apply to the next call. Grant
+           microphone access, press Talk, and speak. The bot greets you first.
         </p>
       </section>
 
@@ -222,15 +216,15 @@
             <div class="detail"></div>
           </div><span class="arrow">→</span>
           <div class="stage" id="st-stt">
-            <div class="name">STT · Voxtral</div><div class="state">idle</div>
+             <div class="name" id="stt-name">STT</div><div class="state">idle</div>
             <div class="detail"></div>
           </div><span class="arrow">→</span>
           <div class="stage" id="st-llm">
-            <div class="name">LLM · gpt-4o</div><div class="state">idle</div>
+             <div class="name">LLM</div><div class="state">idle</div>
             <div class="detail"></div>
           </div><span class="arrow">→</span>
           <div class="stage" id="st-tts">
-            <div class="name">TTS · Qwen</div><div class="state">idle</div>
+             <div class="name" id="tts-name">TTS</div><div class="state">idle</div>
             <div class="detail"></div>
           </div><span class="arrow">→</span>
           <div class="stage" id="st-out">
@@ -268,6 +262,9 @@
       let processorNode = null;
       let playCursor = 0;
       let stopping = false;
+      let connecting = false;
+      let speechOptions = null;
+      let discovery = null;
       let sessionId = null;
 
       const stageState = {};
@@ -513,121 +510,85 @@
         playCursor = now + buffer.duration;
       }
 
-      /* ---------- voices ---------- */
-    async function loadVoices() {
-      // Dropdown from the agent catalog; the record button appears only when
-      // the deployment enables voice cloning for a cloning-capable engine.
-      const base = $("url").value.trim().replace(/\/+$/, "");
-      const select = $("voice");
-      const wrap = $("record-wrap");
-      try {
-        const response = await fetch(base + "/v1/voices");
-        if (!response.ok) throw new Error("HTTP " + response.status);
-        const data = await response.json();
-        select.replaceChildren();
-        for (const name of data.voices || []) {
-          const option = document.createElement("option");
-          option.value = name;
-          option.textContent = name + (name === data.current ? " (default)" : "");
-          select.appendChild(option);
-        }
-        for (const clone of data.cloned || []) {
-          const option = document.createElement("option");
-          option.value = clone.voice;
-          option.textContent = `\u{1F3A4} ${clone.name} (${clone.seconds}s)`;
-          select.appendChild(option);
-        }
-        if (data.current) select.value = data.current;
-        wrap.hidden = !data.voice_cloning;
-      } catch (error) {
-        select.replaceChildren();
-        const option = document.createElement("option");
-        option.value = "";
-        option.textContent = "fixed voice (agent unreachable)";
-        select.appendChild(option);
-        wrap.hidden = true;
-      }
-    }
+      /* ---------- speech selection ---------- */
+      const roles = ["stt", "tts"];
 
-    function encodeWav(samples, sampleRate) {
-      const buffer = new ArrayBuffer(44 + samples.length * 2);
-      const view = new DataView(buffer);
-      const writeString = (offset, text) => {
-        for (let i = 0; i < text.length; i++) view.setUint8(offset + i, text.charCodeAt(i));
-      };
-      writeString(0, "RIFF");
-      view.setUint32(4, 36 + samples.length * 2, true);
-      writeString(8, "WAVEfmt ");
-      view.setUint32(16, 16, true);
-      view.setUint16(20, 1, true);
-      view.setUint16(22, 1, true);
-      view.setUint32(24, sampleRate, true);
-      view.setUint32(28, sampleRate * 2, true);
-      view.setUint16(32, 2, true);
-      view.setUint16(34, 16, true);
-      writeString(36, "data");
-      view.setUint32(40, samples.length * 2, true);
-      for (let i = 0; i < samples.length; i++) {
-        const clamped = Math.max(-1, Math.min(1, samples[i]));
-        view.setInt16(44 + i * 2, Math.round(clamped * 32767), true);
+      function selected(role) {
+        return speechOptions?.[role]?.find((entry) => entry.id === $(`${role}-engine`).value);
       }
-      return new Blob([buffer], { type: "audio/wav" });
-    }
 
-    async function recordClone() {
-      // Record ~5 s from the mic, upload as a clone sample, select it.
-      const status = $("record-status");
-      const button = $("record-voice");
-      button.disabled = true;
-      status.textContent = "recording — speak now…";
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        const context = new AudioContext({ sampleRate: 16000 });
-        const source = context.createMediaStreamSource(stream);
-        const processor = context.createScriptProcessor(4096, 1, 1);
-        const chunks = [];
-        processor.onaudioprocess = (event) => {
-          chunks.push(new Float32Array(event.inputBuffer.getChannelData(0)));
-        };
-        source.connect(processor);
-        processor.connect(context.destination);
-        await new Promise((resolve) => setTimeout(resolve, 5000));
-        processor.disconnect();
-        source.disconnect();
-        stream.getTracks().forEach((track) => track.stop());
-        await context.close();
-        const total = chunks.reduce((n, c) => n + c.length, 0);
-        const pcm = new Float32Array(total);
-        let offset = 0;
-        for (const chunk of chunks) { pcm.set(chunk, offset); offset += chunk.length; }
-        const base = $("url").value.trim().replace(/\/+$/, "");
-        const form = new FormData();
-        form.append("file", encodeWav(pcm, 16000), "clone.wav");
-        form.append("name", "browser clone");
-        const response = await fetch(base + "/v1/voices", { method: "POST", body: form });
-        if (!response.ok) {
-          const detail = await response.text();
-          throw new Error(detail || ("HTTP " + response.status));
-        }
-        const descriptor = await response.json();
-        const select = $("voice");
-        const option = document.createElement("option");
-        option.value = descriptor.voice;
-        option.textContent = `\u{1F3A4} ${descriptor.name} (${descriptor.seconds}s)`;
-        select.appendChild(option);
-        select.value = descriptor.voice;
-        status.textContent = "voice ready — it applies to the next call.";
-      } catch (error) {
-        status.textContent = "recording failed: " + (error.message || error);
-      } finally {
-        button.disabled = false;
+      function pairReady() {
+        return roles.every((role) => speechOptions?.fixed?.[role] || selected(role));
       }
-    }
+
+      function updateControls() {
+        const busy = connecting || !!socket;
+        $("start").disabled = busy || !pairReady();
+        for (const id of ["url", "refresh-engines", "voice", "stt-language", "tts-language"]) $(id).disabled = busy;
+        for (const role of roles) $(`${role}-engine`).disabled = busy || !speechOptions?.[role]?.length;
+      }
+
+      function resetFields(role) {
+        const entry = selected(role);
+        const languages = [...new Set([...(entry?.languages || []), entry?.default_language].filter(Boolean))];
+        const language = $(`${role}-language`);
+        language.replaceChildren(new Option("Engine default", ""), ...languages.map((name) => new Option(name, name)));
+        language.value = entry?.default_language || "";
+        $(`${role}-language-field`).hidden = !languages.length;
+        $(`${role}-name`).textContent = role.toUpperCase() + (entry ? ` · ${entry.id}` : "");
+        if (role === "tts") {
+          const voices = entry?.voices || speechOptions?.fixed_voices || [];
+          const initial = entry?.default_voice || speechOptions?.fixed_voice;
+          const picker = $("voice");
+          picker.replaceChildren(...voices.map((name) => new Option(name, name)));
+          if (voices.includes(initial)) picker.value = initial;
+          else if (voices.length) picker.value = voices[0];
+          $("voice-field").hidden = !voices.length;
+        }
+        updateControls();
+      }
+
+      async function loadSpeechOptions() {
+        discovery?.abort();
+        const request = new AbortController();
+        discovery = request;
+        const timer = setTimeout(() => request.abort(), 8000);
+        speechOptions = null;
+        for (const role of roles) {
+          $(`${role}-engine`).replaceChildren();
+          resetFields(role);
+        }
+        setStatus("Discovering speech engines…");
+        try {
+          const base = $("url").value.trim().replace(/\/+$/, "");
+          const response = await fetch(base + "/v1/speech-options", { signal: request.signal });
+          const options = await response.json();
+          if (!response.ok) throw new Error(options.detail || `HTTP ${response.status}`);
+          if (discovery !== request) return;
+          speechOptions = options;
+          for (const role of roles) {
+            const picker = $(`${role}-engine`);
+            const choices = options[role];
+            picker.replaceChildren(...choices.map((entry) => new Option(`${entry.id} — ${entry.model}`, entry.id)));
+            if (options.fixed[role]) picker.add(new Option("Operator-configured endpoint", ""));
+            else if (!choices.length) picker.add(new Option("No compatible engine ready", ""));
+            picker.value = (choices.find((item) => item.default) || choices[0])?.id || "";
+            resetFields(role);
+          }
+          setStatus(pairReady() ? "Idle" : "Both STT and TTS must be ready. Refresh after startup.");
+        } catch (error) {
+          if (discovery === request) setStatus(`Discovery failed: ${error.message}`, "error");
+        } finally {
+          clearTimeout(timer);
+        }
+      }
 
     /* ---------- session ---------- */
 
       async function start() {
-        stop(true);
+        if (connecting || socket || !pairReady()) return;
+        connecting = true;
+        updateControls();
         resetStages();
         $("turns").textContent = "";
         $("events").textContent = "";
@@ -638,12 +599,17 @@
 
         const base = $("url").value.trim().replace(/\/+$/, "");
         sessionId = crypto.randomUUID();
-        const voice = $("voice") ? $("voice").value : "";
-        const wsUrl =
-          (base.startsWith("https") ? "wss" : "ws") +
-          base.replace(/^https?/, "") +
-          `/ws?session=${encodeURIComponent(sessionId)}` +
-          (voice ? `&voice=${encodeURIComponent(voice)}` : "");
+        const params = new URLSearchParams({ session: sessionId });
+        for (const role of roles) {
+          const entry = selected(role);
+          if (!entry) continue;
+          params.set(`${role}_engine`, entry.id);
+          params.set(`${role}_model`, entry.model);
+          const language = $(`${role}-language`).value;
+          if (language) params.set(`${role}_language`, language);
+        }
+        if ($("voice").value) params.set("voice", $("voice").value);
+        const wsUrl = base.replace(/^http/, "ws") + `/ws?${params}`;
 
         setStatus("Requesting microphone");
         try {
@@ -655,6 +621,8 @@
             },
           });
         } catch (error) {
+          connecting = false;
+          updateControls();
           setStatus("Microphone unavailable", "error");
           pushEvent(error.message || String(error));
           return;
@@ -662,7 +630,14 @@
 
         connectEvents(base, sessionId);
         setStatus("Connecting");
-        socket = new WebSocket(wsUrl);
+        try {
+          socket = new WebSocket(wsUrl);
+        } catch (error) {
+          cleanup();
+          setStatus(error.message, "error");
+          return;
+        }
+        connecting = false;
         socket.binaryType = "arraybuffer";
 
         socket.onopen = () => {
@@ -699,7 +674,7 @@
           pushEvent(`closed ${event.code}${event.reason ? ": " + event.reason : ""}`);
           setStage("st-mic", "", "idle");
           cleanup();
-          setStatus(event.code === 1000 ? "Idle" : "Disconnected", event.code === 1000 ? "" : "error");
+          setStatus(event.code === 1000 ? "Idle" : event.reason || "Disconnected", event.code === 1000 ? "" : "error");
         };
       }
 
@@ -719,6 +694,8 @@
       }
 
       function cleanup() {
+        if (eventSource) eventSource.close();
+        eventSource = null;
         if (processorNode) processorNode.disconnect();
         if (sourceNode) sourceNode.disconnect();
         if (mediaStream) mediaStream.getTracks().forEach((track) => track.stop());
@@ -728,17 +705,19 @@
         mediaStream = null;
         audioContext = null;
         socket = null;
+        connecting = false;
         stopping = false;
         setOrb("");
         resetStages();
-        $("start").disabled = false;
+        updateControls();
         $("stop").disabled = true;
       }
 
-      $("url").addEventListener("change", () => { checkBackend(); loadVoices(); });
-      $("record-voice").addEventListener("click", recordClone);
+      $("url").addEventListener("change", () => { checkBackend(); loadSpeechOptions(); });
+      $("refresh-engines").addEventListener("click", loadSpeechOptions);
+      for (const role of roles) $(`${role}-engine`).addEventListener("change", () => resetFields(role));
       checkBackend();
-      loadVoices();
+      loadSpeechOptions();
       $("start").addEventListener("click", start);
       $("stop").addEventListener("click", () => stop(false));
     </script>

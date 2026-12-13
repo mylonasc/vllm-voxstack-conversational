@@ -5,7 +5,10 @@ import queue
 import sys
 import threading
 import time
+from urllib.parse import urlencode
 
+import httpx
+from websockets.exceptions import ConnectionClosed
 from websockets.sync.client import connect
 from websockets.sync.server import ServerConnection, serve
 
@@ -42,10 +45,25 @@ def responses_stub(ws: ServerConnection) -> None:
 
 def main() -> None:
     pcm = b"\x00" * 6400 + sys.stdin.buffer.read() + b"\x00" * 64000
+    options = httpx.get("http://127.0.0.1:8103/v1/speech-options", timeout=10).raise_for_status().json()
+    assert options["voice_cloning"] is False
+    assert [row["id"] for row in options["stt"]] == ["qwen3-asr"]
+    assert [row["id"] for row in options["tts"]] == ["libra-tts"]
+    base = "ws://127.0.0.1:8103/ws?"
+    with connect(base + urlencode({"stt_engine": "qwen3-asr", "stt_model": "stale"}), open_timeout=10) as ws:
+        try:
+            ws.recv(timeout=5)
+        except ConnectionClosed as exc:
+            assert exc.rcvd and exc.rcvd.code == 1008 and "no longer matches" in exc.rcvd.reason
+        else:
+            raise AssertionError("Stale session model was not rejected")
+    params = {"session": "cpu-e2e", "stt_engine": "qwen3-asr", "tts_engine": "libra-tts",
+              "stt_model": options["stt"][0]["model"], "tts_model": options["tts"][0]["model"],
+              "tts_language": "en", "voice": "nina"}
     with serve(responses_stub, "127.0.0.1", 8199) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
-        with connect("ws://127.0.0.1:8103/ws?session=cpu-e2e", open_timeout=10) as ws:
+        with connect(base + urlencode(params), open_timeout=10) as ws:
             for offset in range(0, len(pcm), 640):
                 ws.send(pcm[offset:offset + 640])
                 time.sleep(0.02)
