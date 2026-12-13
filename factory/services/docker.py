@@ -2,7 +2,7 @@
 
 Wraps the ``docker`` CLI via :mod:`subprocess` and probes the harness HTTP
 surface (``/health``, ``/ready``) via :mod:`urllib`, mirroring
-``apps/supervisor/supervisor.py`` style. No docker SDK, no httpx.
+``apps/supervisor/vllm_supervisor.py`` style. No docker SDK, no httpx.
 
 The class below structurally implements the ``ServiceManager`` protocol from
 ``factory/services/manager.py`` (same method names: ``list_services``,

@@ -66,7 +66,7 @@ def fake_vllm_bin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _make_manager(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, port: int):
-    from apps.supervisor.supervisor import VLLMManager
+    from apps.supervisor.vllm_supervisor import VLLMManager
 
     monkeypatch.setenv("VLLM_PORT", str(port))
     monkeypatch.setenv("ADMIN_STATE_FILE", str(tmp_path / "state.json"))
@@ -155,7 +155,7 @@ def test_second_load_replaces_first(
 def test_state_restore_and_invalid_state_ignored(
     fake_vllm_bin: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from apps.supervisor.supervisor import VLLMManager
+    from apps.supervisor.vllm_supervisor import VLLMManager
 
     mgr = _make_manager(monkeypatch, tmp_path, _free_port())
     try:
@@ -177,7 +177,7 @@ def test_terminate_escalates_past_sigterm_ignorer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A process ignoring SIGTERM must still die via SIGKILL (covers _terminate)."""
-    from apps.supervisor.supervisor import VLLMManager
+    from apps.supervisor.vllm_supervisor import VLLMManager
 
     monkeypatch.setenv("VLLM_STOP_TIMEOUT", "0.2")
     monkeypatch.setenv("ADMIN_STATE_FILE", str(tmp_path / "state.json"))
@@ -205,7 +205,7 @@ def test_terminate_escalates_past_sigterm_ignorer(
 def test_load_failure_sets_error_phase(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from apps.supervisor import supervisor as sup
+    from apps.supervisor import vllm_supervisor as sup
 
     mgr = _make_manager(monkeypatch, tmp_path, _free_port())
 

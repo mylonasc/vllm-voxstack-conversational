@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from apps.supervisor.supervisor import LoadOptions
-from apps.supervisor.supervisor import build_command as direct_build
+from apps.supervisor.vllm_supervisor import LoadOptions
+from apps.supervisor.vllm_supervisor import build_command as direct_build
 from factory.catalog import get_model
 from factory.runtimes import VllmDriver, VllmOmniDriver, get_driver
 

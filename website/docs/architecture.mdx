@@ -21,7 +21,7 @@ per process**, so the stack runs **two engines**:
 | `admin` | 8101 | Dashboard + control plane for both engines |
 | `agent` | 8103 | Pipecat voice-agent pipeline (per browser connection) |
 
-Each engine container runs a stdlib **supervisor** (`apps/supervisor/supervisor.py`
+Each engine container runs a stdlib **supervisor** (`apps/supervisor/vllm_supervisor.py`
 as the image entrypoint) that owns the `vllm serve` child process and exposes
 a control port (`:8001`, internal to the Compose network only). The admin
 dashboard drives model load/unload/restart through the supervisors, so either

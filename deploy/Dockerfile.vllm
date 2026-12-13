@@ -10,7 +10,7 @@
 # release; the Omni base already carries the TTS runtime.
 #
 # The image entrypoint is replaced by a small stdlib-only supervisor
-# (``apps/supervisor/supervisor.py``) that owns the ``vllm serve`` child process.
+# (``apps/supervisor/vllm_supervisor.py``) that owns the ``vllm serve`` child process.
 # That gives the admin UI a control plane for loading and unloading models even
 # though vLLM itself serves exactly one model per process.  The OpenAI server
 # still listens on port 8000; the supervisor control port (8001) is internal to

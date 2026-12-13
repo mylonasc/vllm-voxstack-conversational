@@ -27,9 +27,12 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 # Packages whose coverage the badge reports (space-separated).
-COVERAGE_PKGS="app admin supervisor factory"
+# apps.agent is excluded: its tests need pipecat and run with the agent
+# image's interpreter, not this venv (same split the README documents).
+COVERAGE_PKGS="app apps.admin apps.supervisor factory"
 # Packages whose annotation completeness the typing badge reports.
-TYPING_PKGS="app admin supervisor factory"
+# apps.agent is included: typing is static (stdlib ast) and needs no runtime.
+TYPING_PKGS="app apps factory"
 
 PYTHON="${PYTHON:-}"
 if [ -z "$PYTHON" ]; then
