@@ -17,4 +17,12 @@
   (`--check` verifies without writing).
 - Prefer editing existing files over creating new ones. Docs-only changes need
   no container builds and no model loads.
+- Merging to `main`: the `protect-default` ruleset's `update` rule denies the
+  merge path itself ("Cannot update this protected ref") even with green
+  checks and owner bypass rights — normal merge stays BLOCKED. Merge PRs with
+  `gh pr merge --squash --admin` (owner authorization required), or tick the
+  "bypass rules" checkbox in the UI. Native `code_quality`/`code_coverage`
+  gates were removed from the ruleset (Dec 2026): GitHub Code Quality is not
+  provisioned for this account, so those gates could never evaluate; the 85%
+  bar is enforced by `--cov-fail-under` in CI instead.
 

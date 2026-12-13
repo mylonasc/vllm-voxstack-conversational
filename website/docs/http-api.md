@@ -46,6 +46,13 @@ the batch endpoint. With `ENGINE_BINDINGS` set, `/ready` requires every
 configured binding to be ready and `/v1/models` lists only ready bindings.
 Without it, requests that omit `engine` keep the legacy resident routing.
 
+This `GET /engines` + `engine` selector is the shared discovery pattern for
+all clients: the agent's `/v1/speech-options` and the browser demos' engine
+pickers consume the same rows, so no per-engine code exists in any app
+(APP-01..04). Observed rows carry no base URLs or port mappings — internal
+addresses are stripped from the admin inventory; use the catalog's factory
+host ports as the defaults.
+
 Interactive schema: `http://127.0.0.1:8100/docs`.
 
 ## Admin (`:8101`)
