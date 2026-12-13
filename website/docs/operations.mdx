@@ -89,3 +89,15 @@ All custom engines download through the Hugging Face hub into one shared
 cache (`VOXSTACK_HF_CACHE`, default the `voxstack-hf-cache` volume), so
 re-runs never re-download gigabytes. Gated weights need `HF_TOKEN` in the
 environment. The vLLM pair keeps its own compose `hf-cache` volume.
+
+## CPU app image smoke test
+
+```bash
+DOCKER_TESTS=1 python -m pytest tests/test_deploy_images.py -m docker -q
+```
+
+This builds the admin and agent images and boots them one at a time with
+no source mounts, no published ports, and no external network. It checks
+both `/health` endpoints and a custom-model plan preview in admin. No
+speech models or GPU workloads are started. Containers and temporary image
+tags are removed after each test.

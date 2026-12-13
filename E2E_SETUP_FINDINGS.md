@@ -12,3 +12,12 @@
 - No GPU engine was started: another application had an active CUDA
   process. CUDA reservation and device-policy parity were tested offline;
   live CUDA and the gateway/Pipecat acceptance run are not covered here.
+
+## CPU app image boot (#65)
+
+- Built both app Dockerfiles and booted them one at a time with no source
+  mounts, no published ports, and Docker's `none` network. Admin and agent
+  returned `status: ok`. Admin planned Qwen3-ASR 0.6B as an exact CPU
+  `start_service` action with no supervisor running.
+- The two opt-in Docker tests passed; their containers and temporary image
+  tags were removed. No speech engine, LLM call, or GPU was used.
