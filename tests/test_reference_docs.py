@@ -38,10 +38,10 @@ def test_cli_docs_cover_every_subcommand() -> None:
 
 
 def test_http_docs_cover_every_route() -> None:
-    from admin.config import AdminSettings
-    from admin.main import create_app as create_admin
     from app.config import Settings
     from app.main import create_app as create_gateway
+    from apps.admin.config import AdminSettings
+    from apps.admin.main import create_app as create_admin
 
     text = (ROOT / "website" / "docs" / "http-api.md").read_text(encoding="utf-8")
 

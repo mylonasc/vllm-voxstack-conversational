@@ -89,3 +89,67 @@ All custom engines download through the Hugging Face hub into one shared
 cache (`VOXSTACK_HF_CACHE`, default the `voxstack-hf-cache` volume), so
 re-runs never re-download gigabytes. Gated weights need `HF_TOKEN` in the
 environment. The vLLM pair keeps its own compose `hf-cache` volume.
+
+## CPU-only CI tests
+
+The Python CI job uses Python 3.12 and installs the same pinned Pipecat
+dependency as the agent image. Its agent tests use fakes and need no speech
+models, GPU, or OpenAI key. To reproduce the job in a Python 3.12 environment:
+
+```bash
+python -m pip install -r requirements-dev.txt -r deploy/requirements-agent.txt
+python -m pytest --cov=app --cov=apps --cov=factory --cov-report=term --cov-fail-under=85
+```
+
+The lightweight README badge omits `apps.agent` so it can be refreshed in a
+local environment without Pipecat.
+
+## Merge gates: what actually enforces quality
+
+The `protect-default` ruleset keeps branch hygiene (no deletion, no
+force-push, PR-only updates). It previously also held native `code_quality`
+/ `code_coverage` gates, but those were removed: GitHub Code Quality is not
+provisioned for this account (no Code Quality settings page exists), so the
+coverage upload endpoint 404s and the gates could never evaluate — they
+blocked every PR unconditionally.
+
+The real, enforced bars live in CI instead:
+
+- **Coverage ≥ 85%** across `app`, `apps`, `factory` — enforced by
+  `--cov-fail-under=85` in the test job, which fails the run on any dip.
+  `coverage.xml` is generated for local inspection.
+- **Ruff clean** on `app apps factory tests examples/python scripts`.
+
+## CPU app image smoke test
+
+```bash
+DOCKER_TESTS=1 python -m pytest tests/test_deploy_images.py -m docker -q
+```
+
+This builds the admin and agent images and boots them one at a time with
+no source mounts, no published ports, and no external network. It checks
+both `/health` endpoints and a custom-model plan preview in admin. No
+speech models or GPU workloads are started. Containers and temporary image
+tags are removed after each test.
+
+## CPU speech-stack acceptance
+
+```bash
+CPU_PAIR_E2E=1 python -m pytest tests/test_custom_cpu_e2e.py -q
+```
+
+This longer smoke runs Qwen3-ASR 1.7B and Libra-TTS on CPU in a disposable
+Compose project with no resident GPU engines. It checks live engine identities,
+transcribes a WAV and synthesizes a WAV through the gateway, then sends the
+same clip over the agent WebSocket and verifies PCM output from a Pipecat
+turn. The test points the existing OpenAI Responses WebSocket client at a
+loopback stub; no external LLM key is needed.
+Use `VOXSTACK_E2E_OFFLINE=1` to load model weights from the configured
+`VOXSTACK_HF_CACHE` without downloading. Builds still need their base images
+and dependencies if they are not cached.
+
+To verify the owned CPU switch separately, run
+`CPU_PAIR_E2E=1 python -m pytest tests/test_factory_switch.py -m docker -q`.
+Set `HF_HUB_OFFLINE=1 VOXSTACK_HF_CACHE=voxstack-hf-cache` to reuse that
+existing Docker volume offline. This test switches a temporary project
+from Qwen3-ASR + Libra to Libra alone and removes the test resources.

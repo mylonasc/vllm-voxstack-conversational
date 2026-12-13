@@ -50,6 +50,10 @@ class AdminSettings(BaseSettings):
     # Optional second vLLM server (dedicated TTS engine).
     vllm_tts_url: str | None = None
 
+    # Server-side inventory endpoint base URL, not the public browser link.
+    gateway_inventory_url: str | None = None
+    gateway_inventory_api_key: str | None = None
+
     # ------------------------------------------------------------------
     # Public links (dashboard "Demos & pipeline" card)
     # ------------------------------------------------------------------
@@ -75,7 +79,7 @@ class AdminSettings(BaseSettings):
             raise ValueError("upstream URLs must not be empty")
         return value
 
-    @field_validator("gateway_public_url", "agent_public_url", "demos_public_url")
+    @field_validator("gateway_public_url", "agent_public_url", "demos_public_url", "gateway_inventory_url")
     @classmethod
     def _strip_public_url(cls, value: str | None) -> str | None:
         if value is None:

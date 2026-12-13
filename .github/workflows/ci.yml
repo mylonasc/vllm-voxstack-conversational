@@ -7,20 +7,42 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements-dev.txt
+            deploy/requirements.txt
+            deploy/requirements-agent.txt
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements-dev.txt
-          pip install pytest-cov
+          python -m pip install -r requirements-dev.txt -r deploy/requirements-agent.txt
+          python -c "import pipecat"
       - name: Lint
-        run: ruff check app admin agent supervisor factory tests examples/python scripts
+        run: ruff check app apps factory tests examples/python scripts
       - name: Test with coverage
-        run: pytest --cov=app --cov=admin --cov=supervisor --cov-report=term -q
+        run: pytest --cov=app --cov=apps --cov=factory --cov-report=term --cov-report=xml:coverage.xml --cov-fail-under=85 -q
+      # NOTE: coverage.xml is generated for local inspection only. Uploading
+      # it to GitHub Code Quality (actions/upload-code-coverage) and the
+      # native code_quality / code_coverage ruleset gates were removed:
+      # Code Quality is not provisioned for this account, so the upload
+      # endpoint 404s and the gates could never evaluate. The 85% bar is
+      # enforced here instead, by --cov-fail-under above.
+
+  browser-demos:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node --test tests/browser_speech.test.mjs
 
   conformance:
     runs-on: ubuntu-latest

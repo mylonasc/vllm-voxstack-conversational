@@ -104,10 +104,9 @@
       <div id="backend-warning" class="backend-warning" role="alert" hidden></div>
       <h1>VoxStack TTS demo</h1>
       <p class="lede">
-        Sends text to <code>POST /v1/audio/speech</code> and plays the returned
-        audio. Streaming mode plays the first chunk as soon as it arrives;
-        buffered mode waits for the whole WAV. Requires a Qwen3-TTS model to be
-        loaded. For speech-to-text, see the
+        Sends text to <code>POST /v1/audio/speech</code> for the selected
+        engine. When supported, streaming mode plays audio as it arrives;
+        buffered mode waits for the whole WAV. For speech-to-text, see the
         <a href="/index.html">realtime demo</a>. For the full pipeline, see the
         <a href="/agent.html">voice agent demo</a>; engines are managed in the
         <a href="http://localhost:8101/">admin dashboard</a>.
@@ -120,39 +119,20 @@
             <input id="url" value="http://localhost:8100" />
           </label>
           <label>
-            Model (blank = served model)
-            <input id="model" value="Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice" />
+            Engine (from GET /engines)
+            <select id="engine"></select>
           </label>
           <label>
-            Voice
-            <select id="voice">
-              <option value="ryan" data-language="English" selected>Ryan — dynamic male (English)</option>
-              <option value="aiden" data-language="English">Aiden — sunny American male (English)</option>
-              <option value="vivian" data-language="Chinese">Vivian — bright young female (Chinese)</option>
-              <option value="serena" data-language="Chinese">Serena — warm, gentle female (Chinese)</option>
-              <option value="uncle_fu" data-language="Chinese">Uncle Fu — seasoned, mellow male (Chinese)</option>
-              <option value="dylan" data-language="Chinese">Dylan — youthful Beijing male (Chinese)</option>
-              <option value="eric" data-language="Chinese">Eric — lively Chengdu male (Chinese)</option>
-              <option value="ono_anna" data-language="Japanese">Ono Anna — playful female (Japanese)</option>
-              <option value="sohee" data-language="Korean">Sohee — warm female (Korean)</option>
-              <option value="default" data-language="Auto">Default — model default</option>
-            </select>
+            Served model
+            <input id="model" readonly />
+          </label>
+          <label>
+            Voice (engine catalog name)
+            <select id="voice"></select>
           </label>
           <label>
             Language
-            <select id="language">
-              <option value="Auto">Auto (detect)</option>
-              <option value="Chinese">Chinese</option>
-              <option value="English" selected>English</option>
-              <option value="Japanese">Japanese</option>
-              <option value="Korean">Korean</option>
-              <option value="German">German</option>
-              <option value="French">French</option>
-              <option value="Russian">Russian</option>
-              <option value="Portuguese">Portuguese</option>
-              <option value="Spanish">Spanish</option>
-              <option value="Italian">Italian</option>
-            </select>
+            <select id="language"></select>
           </label>
           <label>
             API key (optional)
@@ -173,19 +153,14 @@
           </label>
         </div>
         <div class="actions">
-          <button id="speak">Synthesize</button>
+          <button id="speak" disabled>Synthesize</button>
+          <button id="refresh" type="button">Refresh engines</button>
           <span id="status" class="status">Idle</span>
           <a id="download" href="#" download="voxstack-tts.wav" hidden>Download audio</a>
         </div>
         <p class="note">
-          The gateway needs <code>MODEL=Qwen/Qwen3-TTS-12Hz-*</code> (or load one
-          from the admin dashboard). With a Voxtral model loaded, synthesis
-          returns the upstream error instead of audio. Streaming mode sends
-          <code>"stream": true</code> and plays base64 PCM from
-          <code>speech.audio.delta</code> events as it arrives. The list mirrors
-          the engine's <code>GET /v1/audio/voices</code>; native languages are
-          preset per speaker, and <em>Auto</em> lets the model detect the
-          language.
+          The voice and language choices follow the gateway inventory.
+          Streaming uses the selected engine's PCM or WAV-framed SSE response.
         </p>
       </section>
 
@@ -195,13 +170,16 @@
       </section>
     </main>
 
-    <script>
+    <script type="module">
+      import { enginePicker, resetSpeechFields, speechDecoder } from "./speech.mjs";
+
       const $ = (id) => document.getElementById(id);
 
       let audioCtx = null;
       let sources = [];
       let nextStart = 0;
       let downloadUrl = null;
+      let synthesizing = false;
 
       function setStatus(text, kind) {
         const el = $("status");
@@ -238,6 +216,18 @@
         }
       }
 
+      const engines = enginePicker($("engine"), "tts", () => {
+        const choice = engines.selected();
+        resetSpeechFields(choice, { model: $("model"), voice: $("voice"), language: $("language") });
+        $("mode").options[0].disabled = !choice?.streaming;
+        $("mode").value = choice?.streaming ? "stream" : "buffer";
+        $("speak").disabled = synthesizing || !choice;
+      }, setStatus);
+
+      function loadEngines() {
+        return engines.load($("url").value.trim().replace(/\/+$/, ""), $("apiKey").value.trim());
+      }
+
       function stopPlayback() {
         for (const source of sources) {
           try {
@@ -253,59 +243,16 @@
         }
       }
 
-      function base64ToBytes(value) {
-        const binary = atob(value);
-        const bytes = new Uint8Array(binary.length);
-        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-        return bytes;
-      }
-
-      // Locate the PCM payload in a (possibly still streaming) WAV header.
-      function parseWavHeader(bytes) {
-        if (
-          bytes.length < 12 ||
-          String.fromCharCode(...bytes.subarray(0, 4)) !== "RIFF" ||
-          String.fromCharCode(...bytes.subarray(8, 12)) !== "WAVE"
-        ) {
-          return null;
-        }
-        let sampleRate = 24000;
-        let channels = 1;
-        let pos = 12;
-        while (pos + 8 <= bytes.length) {
-          const id = String.fromCharCode(...bytes.subarray(pos, pos + 4));
-          const size = new DataView(
-            bytes.buffer,
-            bytes.byteOffset + pos + 4,
-            4
-          ).getUint32(0, true);
-          if (id === "fmt ") {
-            // Wait for the whole fmt chunk before trusting the fields.
-            if (bytes.length - (pos + 8) < 16) return null;
-            const fmt = new DataView(
-              bytes.buffer,
-              bytes.byteOffset + pos + 8,
-              16
-            );
-            channels = fmt.getUint16(2, true);
-            sampleRate = fmt.getUint32(4, true);
-          }
-          if (id === "data") {
-            return { offset: pos + 8, sampleRate, channels };
-          }
-          pos += 8 + size + (size & 1);
-        }
-        return null;
-      }
-
-      function playPcm(bytes, sampleRate) {
-        const frameCount = Math.floor(bytes.length / 2);
+      function playPcm(bytes, sampleRate, channels) {
+        const frameCount = bytes.length / (2 * channels);
         if (!frameCount) return;
-        const view = new DataView(bytes.buffer, bytes.byteOffset, frameCount * 2);
-        const buffer = audioCtx.createBuffer(1, frameCount, sampleRate || 24000);
-        const channel = buffer.getChannelData(0);
-        for (let i = 0; i < frameCount; i++) {
-          channel[i] = view.getInt16(i * 2, true) / 32768;
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+        const buffer = audioCtx.createBuffer(channels, frameCount, sampleRate);
+        for (let ch = 0; ch < channels; ch++) {
+          const channel = buffer.getChannelData(ch);
+          for (let i = 0; i < frameCount; i++) {
+            channel[i] = view.getInt16((i * channels + ch) * 2, true) / 32768;
+          }
         }
         const source = audioCtx.createBufferSource();
         source.buffer = buffer;
@@ -347,7 +294,7 @@
         let detail = response.statusText;
         try {
           const payload = await response.json();
-          detail = payload.detail || payload.error || JSON.stringify(payload);
+          detail = payload.message || payload.detail || payload.error?.message || JSON.stringify(payload);
         } catch {
           /* non-JSON error body */
         }
@@ -366,7 +313,7 @@
         return blob;
       }
 
-      async function streamSpeech(base, body, headers) {
+      async function streamSpeech(base, body, headers, framing) {
         const started = performance.now();
         audioCtx = new AudioContext();
         await audioCtx.resume();
@@ -379,15 +326,22 @@
           body: JSON.stringify(body),
         });
         if (!response.ok) throw new Error(await errorDetail(response));
-        if (!response.body) {
-          throw new Error("This browser cannot stream response bodies");
+        const contentType = response.headers.get("content-type") || "";
+        if (!contentType.includes("text/event-stream")) {
+          if (!contentType.startsWith("audio/")) throw new Error("Expected an audio response");
+          stopPlayback();
+          publishAudio(await response.blob());
+          await $("player").play().catch(() => {});
+          $("hint").textContent = "The engine returned buffered audio.";
+          setStatus("Done", "live");
+          return;
         }
+        if (!response.body) throw new Error("This browser cannot stream response bodies");
 
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let pending = "";
-        let wav = new Uint8Array(0);
-        let headerDone = false;
+        const decodeAudio = speechDecoder(framing);
         let sampleRate = 24000;
         let channels = 1;
         const pcmChunks = [];
@@ -406,26 +360,11 @@
           } catch {
             return;
           }
-          if (!event.audio) return;
-
-          const bytes = base64ToBytes(event.audio);
-          if (event.sample_rate) sampleRate = event.sample_rate;
-          if (event.channels) channels = event.channels;
-
-          let pcm = bytes;
-          if (!headerDone) {
-            const merged = new Uint8Array(wav.length + bytes.length);
-            merged.set(wav);
-            merged.set(bytes, wav.length);
-            wav = merged;
-            const header = parseWavHeader(wav);
-            if (!header) return; // header split across frames
-            headerDone = true;
-            sampleRate = header.sampleRate || sampleRate;
-            channels = header.channels || channels;
-            pcm = wav.subarray(header.offset);
-          }
-          if (!pcm.length) return;
+          if (event.error) throw new Error(event.error.message || String(event.error));
+          const audio = decodeAudio(event);
+          if (!audio) return;
+          const { bytes: pcm } = audio;
+          ({ sampleRate, channels } = audio);
 
           if (firstAudioAt === null) {
             firstAudioAt = performance.now() - started;
@@ -435,22 +374,26 @@
           chunkCount += 1;
           pcmBytes += pcm.length;
           pcmChunks.push(pcm.slice());
-          playPcm(pcm, sampleRate);
+          playPcm(pcm, sampleRate, channels);
         };
 
-        for (;;) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          pending += decoder.decode(value, { stream: true });
-          let boundary;
-          while ((boundary = pending.indexOf("\n\n")) !== -1) {
-            const frame = pending.slice(0, boundary);
-            pending = pending.slice(boundary + 2);
-            handleFrame(frame);
+        try {
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            pending += decoder.decode(value, { stream: true });
+            let boundary;
+            while ((boundary = /\r?\n\r?\n/.exec(pending))) {
+              const frame = pending.slice(0, boundary.index);
+              pending = pending.slice(boundary.index + boundary[0].length);
+              handleFrame(frame);
+            }
           }
+          pending += decoder.decode();
+          if (pending.trim()) handleFrame(pending);
+        } finally {
+          await reader.cancel().catch(() => {});
         }
-        pending += decoder.decode();
-        if (pending.trim()) handleFrame(pending);
 
         if (!chunkCount) throw new Error("The stream contained no audio");
         publishAudio(wavBlob(pcmChunks, pcmBytes, sampleRate, channels));
@@ -477,6 +420,8 @@
       }
 
       async function synthesize() {
+        const choice = engines.selected();
+        if (!choice || synthesizing) return;
         const base = $("url").value.trim().replace(/\/+$/, "");
         const model = $("model").value.trim();
         const voice = $("voice").value.trim();
@@ -490,41 +435,40 @@
           return;
         }
 
-        const body = { input: text };
+        const body = { input: text, engine: choice.id };
         if (voice) body.voice = voice;
-        if (language && language !== "Auto") body.language = language;
+        if (language) body.language = language;
         if (model) body.model = model;
 
         const headers = { "Content-Type": "application/json" };
         if (apiKey) headers.Authorization = "Bearer " + apiKey;
 
         stopPlayback();
+        synthesizing = true;
         $("speak").disabled = true;
         setStatus(mode === "stream" ? "Streaming" : "Synthesizing");
         try {
           if (mode === "stream") {
-            await streamSpeech(base, body, headers);
+            await streamSpeech(base, body, headers, choice.framing);
           } else {
             await bufferedSpeech(base, body, headers);
           }
         } catch (error) {
+          stopPlayback();
           setStatus("Error", "error");
           $("hint").textContent = error.message || String(error);
         } finally {
-          $("speak").disabled = false;
+          synthesizing = false;
+          $("speak").disabled = !engines.selected();
         }
       }
 
-      // Match the language to the speaker's native language; "Auto" lets the
-      // model detect it instead.
-      $("voice").addEventListener("change", () => {
-        const option = $("voice").selectedOptions[0];
-        $("language").value = option?.dataset.language || "Auto";
-      });
-
       $("speak").addEventListener("click", synthesize);
-      $("url").addEventListener("change", checkBackend);
+      $("url").addEventListener("change", () => { checkBackend(); loadEngines(); });
+      $("apiKey").addEventListener("change", loadEngines);
+      $("refresh").addEventListener("click", loadEngines);
       checkBackend();
+      loadEngines();
     </script>
   </body>
 </html>

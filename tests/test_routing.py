@@ -100,7 +100,7 @@ def test_match_capabilities_selects_by_task_and_attrs() -> None:
 
 
 async def test_agent_voice_resolution_and_fetch() -> None:
-    from agent.capabilities import fetch_engine_capabilities, resolve_tts_voice
+    from apps.agent.capabilities import fetch_engine_capabilities, resolve_tts_voice
 
     assert resolve_tts_voice("ryan", ["ryan", "vivian"]) == "ryan"
     assert resolve_tts_voice("RYAN", ["ryan"]) == "ryan"
@@ -129,3 +129,80 @@ async def test_agent_voice_resolution_and_fetch() -> None:
         found = await fetch_engine_capabilities("http://gw:8100", client)
     assert found["stt"]["tasks"] == ["transcribe-streaming"]
     assert found["tts"]["voices"] == ["alba"]
+
+
+async def test_agent_voices_follow_the_active_gateway_binding() -> None:
+    from apps.agent.capabilities import active_tts_capabilities, select_default_voice
+    from apps.agent.config import AgentSettings
+
+    resident = {"id": "qwen3-tts", "role": "tts", "model": "qwen", "status": "ready",
+                "default": False, "capabilities": {"voices": ["ryan"]}}
+    custom = {"id": "libra-tts", "role": "tts", "model": "Ekam/Libra-TTS", "status": "ready",
+              "default": True, "capabilities": {"voices": ["aliya", "nina"]}}
+    settings = AgentSettings(gateway_base_url="http://gw:8100", gateway_api_key="local-test",
+                             tts_voice="nina", _env_file=None)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/engines"
+        assert request.headers["authorization"] == "Bearer local-test"
+        return httpx.Response(200, json={"data": [resident, custom]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        voices = (await active_tts_capabilities(settings, client))["voices"]
+        assert select_default_voice(settings, voices) == "nina"
+        assert select_default_voice(settings.model_copy(update={"tts_voice": ""}), voices) == "aliya"
+        assert select_default_voice(settings.model_copy(update={"tts_voice": "wrong"}), voices) is None
+        pinned = settings.model_copy(update={"tts_model": "qwen"})
+        assert await active_tts_capabilities(pinned, client) == {}  # do not fall back to another row
+        external = settings.model_copy(update={"tts_url_override": "http://other/v1/audio/speech"})
+        assert await active_tts_capabilities(external, client) == {}
+        custom["status"] = "loading"
+        assert await active_tts_capabilities(settings, client) == {}
+        resident["default"], custom["default"] = True, False
+        assert (await active_tts_capabilities(settings, client))["voices"] == ["ryan"]
+    assert settings.tts_voice == "nina"
+
+
+def test_session_bindings_are_independent_and_reject_stale_or_incompatible_choices() -> None:
+    from apps.agent.capabilities import select_session_speech, speech_options
+    from apps.agent.config import AgentSettings
+
+    settings = AgentSettings(_env_file=None, tts_voice="ryan", voice_cloning=True)
+
+    def engine(identifier, role, tasks, **values):
+        return {"id": identifier, "role": role, "model": f"model/{identifier}", "status": "ready",
+                "capabilities": {"tasks": tasks, "languages": values.pop("languages", ["en"]),
+                                 "voices": values.pop("voices", [])}, **values}
+
+    rows = [
+        engine("qwen-asr", "stt", ["transcribe-batch"], default=True),
+        engine("granite", "stt", ["transcribe-batch"], languages=["fr"]),
+        engine("live-only", "stt", ["transcribe-streaming"]),
+        engine("loading", "stt", ["transcribe-batch"], status="loading"),
+        engine("qwen-tts", "tts", ["synthesize"], default=True, voices=["ryan", "Vivian"]),
+        engine("libra", "tts", ["synthesize"], voices=["nina"], default_language="en"),
+    ]
+    options = speech_options(settings, rows)
+    assert [item["id"] for item in options["stt"]] == ["qwen-asr", "granite"]
+    first = select_session_speech(settings, options, voice="Vivian")
+    second = select_session_speech(settings, options, stt_engine="granite", stt_language="fr",
+                                   tts_engine="libra", voice="nina")
+    assert (first.stt.engine, first.tts.model, first.voice) == ("qwen-asr", "model/qwen-tts", "Vivian")
+    assert (second.stt.model, second.tts.language, second.voice) == ("model/granite", "en", "nina")
+    assert settings.tts_voice == "ryan"
+    for supplied, match in [
+        ({"stt_engine": "loading"}, "No ready compatible STT"),
+        ({"stt_engine": "qwen-asr", "stt_model": "previous-model"}, "no longer matches"),
+        ({"stt_engine": "granite", "stt_language": "en"}, "Unsupported STT language"),
+        ({"tts_engine": "libra", "voice": "ryan"}, "Unsupported TTS voice"),
+        ({"voice": "clone:c1"}, "Unsupported TTS voice"),
+    ]:
+        with pytest.raises(ValueError, match=match):
+            select_session_speech(settings, options, **supplied)
+
+    pinned = settings.model_copy(update={"stt_model": "model/granite"})
+    assert [item["id"] for item in speech_options(pinned, rows)["stt"]] == ["granite"]
+    fixed = settings.model_copy(update={"tts_url_override": "http://fixed/v1/audio/speech"})
+    assert select_session_speech(fixed, options).tts.engine is None
+    with pytest.raises(ValueError, match="endpoint is fixed"):
+        select_session_speech(fixed, options, tts_engine="libra", voice="nina")

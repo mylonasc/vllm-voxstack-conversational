@@ -22,9 +22,9 @@ testpaths = ["tests"]
 addopts = "-q"
 markers = [
   "conformance: engine-interface conformance probes (fake lane by default, remote via CONFORMANCE_TARGET)",
-  "docker: tests requiring a real docker daemon (run with DOCKER_TESTS=1)",
+  "docker: opt-in tests requiring a real Docker daemon (DOCKER_TESTS=1 or CPU_PAIR_E2E=1)",
 ]
-# Make the repo root importable (app, admin, ...) under bare `pytest`,
+# Make the repo root importable (app, apps, ...) under bare `pytest`,
 # matching `python -m pytest`. Fixes CI, which does not install the package.
 pythonpath = ["."]
 

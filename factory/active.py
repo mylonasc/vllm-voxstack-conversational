@@ -11,7 +11,7 @@ Selection-like dict ``{"stt_id", "tts_id", "llm_model"}``:
 
 Only catalog-known ids with a matching role are accepted per slot. Missing
 files, down engines, and garbage input types are ignored, so this function
-never raises -- it degrades to defaults, mirroring ``agent/capabilities.py``.
+never raises -- it degrades to defaults, mirroring ``apps/agent/capabilities.py``.
 """
 
 from __future__ import annotations

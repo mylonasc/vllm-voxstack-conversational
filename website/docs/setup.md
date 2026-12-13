@@ -52,6 +52,8 @@ Everything is environment variables in `.env` (copied from
 | Variable | Default | Description |
 | --- | --- | --- |
 | `ADMIN_API_KEY` | unset | Requires a key on every `/api/*` request |
+| `GATEWAY_INVENTORY_URL` | `http://api:8100` in Compose; unset for standalone admin | Server-side gateway base URL used by admin for observed engine status |
+| `GATEWAY_INVENTORY_API_KEY` | `SERVICE_API_KEY` in Compose | Credential for server-side inventory requests; not returned to the browser |
 | `GATEWAY_PUBLIC_URL` | `http://127.0.0.1:8100` | Browser-reachable gateway URL for dashboard links |
 | `AGENT_PUBLIC_URL` | `http://127.0.0.1:8103` | Browser-reachable agent URL for dashboard links |
 | `DEMOS_PUBLIC_URL` | `http://127.0.0.1:5173` | Demo server URL; unset hides demo links |

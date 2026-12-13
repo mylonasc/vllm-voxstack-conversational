@@ -8,7 +8,21 @@ docker calls, no model loads: pure dict + minimal YAML emitter.
 from __future__ import annotations
 
 import contextlib
+import json
 from pathlib import Path
+
+from .launch import resolve_custom_launch, resolve_device
+
+
+class _Override(dict):
+    """Dict wrapper emitted as ``!override`` so compose replaces (not merges).
+
+    Compose otherwise unions dependency keys, bringing unselected engines
+    back into the deployment.
+    """
+
+
+_UNSELECTED_PROFILE = "factory-unselected"
 
 
 def model_family_for_supervisor(spec) -> str:
@@ -32,12 +46,6 @@ def model_family_for_supervisor(spec) -> str:
     return "auto"
 
 
-def _norm_device(device) -> str:
-    if not isinstance(device, str) or not device:
-        return "cpu"
-    return device.strip().lower()
-
-
 def build_override(sel) -> dict:
     """Build a compose override dict ``{"services": {...}}`` for *sel*.
 
@@ -52,7 +60,15 @@ def build_override(sel) -> dict:
     * Each ``custom-harness`` spec -> ``services[family]`` with
       ``image``/``ports``/``environment``/``volumes`` plus a ``deploy``
       GPU reservation only when ``device == "cuda"`` and
-      ``gpu_class == "exclusive-gpu"``.
+      ``gpu_class == "exclusive-gpu"``. Device-specific env (CPU float32 /
+      onnx vs CUDA float16/bfloat16 / cuda) and the selected model id
+      (QWEN_ASR_MODEL_ID, WHISPER_MODEL_SIZE) override image defaults so
+      ``--device cpu`` never inherits a CUDA default.
+    * Custom services with a repo Dockerfile are buildable with Compose.
+      The Cohere wrapper gets its own tag, distinct from its upstream base.
+    * Partial and custom selections replace gateway dependencies and put
+      unselected residents behind an inactive profile. Custom engine URLs
+      use Compose DNS (``http://<family>:<container_port>``).
     * ``None`` ids (or unknown ids) are skipped. Empty selection ->
       ``{"services": {}}``.
     * Host ports follow ``VOXSTACK_PORT_<FAMILY>`` overrides; custom
@@ -68,8 +84,8 @@ def build_override(sel) -> dict:
 
     stt_id = getattr(sel, "stt_id", None)
     tts_id = getattr(sel, "tts_id", None)
-    stt_device = _norm_device(getattr(sel, "stt_device", "cpu"))
-    tts_device = _norm_device(getattr(sel, "tts_device", "cpu"))
+    stt_device = getattr(sel, "stt_device", "auto")
+    tts_device = getattr(sel, "tts_device", "auto")
 
     stt_spec = None
     tts_spec = None
@@ -85,6 +101,7 @@ def build_override(sel) -> dict:
         tts_spec = None
 
     if stt_spec is not None and getattr(stt_spec, "runtime", None) == "vllm":
+        resolve_device(stt_spec, stt_device)
         services["vllm"] = {
             "environment": {
                 "MODEL": getattr(stt_spec, "id", stt_id),
@@ -96,6 +113,7 @@ def build_override(sel) -> dict:
         "vllm",
         "vllm-omni",
     ):
+        resolve_device(tts_spec, tts_device)
         if getattr(tts_spec, "runtime", None) == "vllm-omni":
             fam = "qwen3-tts"
         else:
@@ -107,6 +125,13 @@ def build_override(sel) -> dict:
             }
         }
 
+    custom_families: list[tuple[str, int | None]] = []
+    bindings: list[dict[str, str]] = []
+    for spec, service, role in ((stt_spec, "vllm", "stt"), (tts_spec, "vllm-tts", "tts")):
+        if spec is not None and service in services:
+            bindings.append({"id": spec.family, "role": role, "model": spec.id,
+                             "base_url": f"http://{service}:8000", "runtime": spec.runtime})
+            services[service]["environment"]["ADMIN_RESTORE_LAST_MODEL"] = "false"
     for spec, device in (
         (stt_spec, stt_device),
         (tts_spec, tts_device),
@@ -127,40 +152,46 @@ def build_override(sel) -> dict:
             serving = getattr(spec, "serving", None)
             if serving is None:
                 continue
-            image = getattr(serving, "image", "")
             try:
                 host = _ports.host_port(fam)
             except ValueError:
                 host = getattr(serving, "host_port", None)
             container = getattr(serving, "container_port", None)
-            env_defaults = dict(getattr(serving, "env_defaults", {}) or {})
-            gpu_class = str(getattr(serving, "gpu_class", "cpu") or "cpu")
         else:
-            image = desc.image
             try:
                 host = _ports.host_port(fam)
             except ValueError:
                 host = desc.host_port
             container = desc.container_port
-            env_defaults = dict(desc.env_defaults or {})
-            gpu_class = str(desc.gpu_class or "cpu")
 
         ports: list[str] = []
         if host is not None and container is not None:
             ports = [f"{host}:{container}"]
 
-        norm = _norm_device(device)
-        env = dict(env_defaults)
-        env.update(_cache.cache_env())
+        launch = resolve_custom_launch(spec, device)
+        env = {**launch.env, **_cache.cache_env()}
+        if launch.needs_hf_token:
+            # Resolve credentials when Compose runs, not in the generated file.
+            env["HF_TOKEN"] = "${HF_TOKEN:-${HUGGING_FACE_HUB_TOKEN:-}}"
 
         cache_src = _cache.cache_source()
         svc: dict = {
-            "image": image,
+            "image": launch.image,
             "ports": ports,
             "environment": env,
             "volumes": [f"{cache_src}:/cache/huggingface"],
         }
-        if norm == "cuda" and gpu_class == "exclusive-gpu":
+        if launch.dockerfile:
+            # Paths are relative to deploy/compose.yaml (the first -f file).
+            svc["build"] = {"context": "..", "dockerfile": launch.dockerfile}
+        if container is not None:
+            ready_url = f"http://127.0.0.1:{container}{launch.ready_path}"
+            svc["healthcheck"] = {
+                "test": ["CMD", "python3", "-c", (
+                    f"import urllib.request; urllib.request.urlopen({ready_url!r}, timeout=5).close()"
+                )],
+            }
+        if launch.device == "cuda":
             svc["deploy"] = {
                 "resources": {
                     "reservations": {
@@ -175,6 +206,55 @@ def build_override(sel) -> dict:
                 }
             }
         services[fam] = svc
+        custom_families.append((fam, container))
+        if container is not None:
+            binding = {"id": fam, "role": spec.role, "model": launch.model_id,
+                       "base_url": f"http://{fam}:{container}", "runtime": spec.runtime}
+            if fam == "libra-tts":
+                binding["default_language"] = "en"
+            bindings.append(binding)
+
+    residents = {name for name in ("vllm", "vllm-tts") if name in services}
+    if services and (custom_families or len(residents) < 2):
+        # Wire the gateway to customs via compose DNS (not host ports:
+        # inside `api`, 127.0.0.1 is the gateway itself). Replace depends_on
+        # so custom-only stacks don't pull the GPU residents.
+        engine_urls = {
+            fam: f"http://{fam}:{port}"
+            for fam, port in custom_families
+            if port is not None
+        }
+        depends: dict = {}
+        if "vllm" in residents:
+            depends["vllm"] = {"condition": "service_healthy"}
+        if "vllm-tts" in residents:
+            depends["vllm-tts"] = {"condition": "service_started"}
+        for fam, _port in custom_families:
+            depends[fam] = {"condition": "service_started"}
+        api: dict = {"depends_on": _Override(depends)}
+        if engine_urls:
+            api["environment"] = {
+                "ENGINE_BASE_URLS": json.dumps(engine_urls, sort_keys=True)
+            }
+        # Keep MODEL in sync when STT is vLLM; when STT is custom the
+        # Gateway dispatch uses ENGINE_BINDINGS; ENGINE_BASE_URLS retains the diagnostic proxy.
+        if stt_spec is not None and getattr(stt_spec, "runtime", None) == "vllm":
+            api_env = dict(api.get("environment", {}))
+            api_env["MODEL"] = getattr(stt_spec, "id", stt_id)
+            api["environment"] = api_env
+        services["api"] = api
+        if "vllm" not in residents:
+            services["admin"] = {"depends_on": _Override()}
+            if "vllm-tts" in residents:
+                services["vllm-tts"]["depends_on"] = _Override()
+        for name in ("vllm", "vllm-tts"):
+            if name not in residents:
+                services[name] = {"profiles": [_UNSELECTED_PROFILE]}
+
+    if bindings:
+        # Keep catalog identity and internal addressing together, even for the
+        # default pair. No per-app fallback to an unselected engine.
+        services.setdefault("api", {}).setdefault("environment", {})["ENGINE_BINDINGS"] = json.dumps(bindings)
 
     out: dict = {"services": services}
     if any(
@@ -223,8 +303,9 @@ def _scalar(value) -> str:
 def dump_compose_yaml(compose: dict) -> str:
     """Dump *compose* to a minimal 2-space YAML string.
 
-    Supports dict/list/str/int/bool/None. Strings containing ``:``,
-    ``#`` or leading spaces are double-quoted.
+    Supports dict/list/str/int/bool/None plus :class:`_Override` (emitted
+    as ``!override`` so compose replaces rather than merges). Strings
+    containing ``:``, ``#`` or leading spaces are double-quoted.
     """
     lines: list[str] = []
 
@@ -233,7 +314,13 @@ def dump_compose_yaml(compose: dict) -> str:
         if isinstance(node, dict):
             for key, val in node.items():
                 k = str(key)
-                if isinstance(val, dict):
+                if isinstance(val, _Override):
+                    if val == {}:
+                        lines.append(f"{pad}{k}: !override {{}}")
+                    else:
+                        lines.append(f"{pad}{k}: !override")
+                        emit(dict(val), indent + 1)
+                elif isinstance(val, dict):
                     if val == {}:
                         lines.append(f"{pad}{k}: {{}}")
                     else:

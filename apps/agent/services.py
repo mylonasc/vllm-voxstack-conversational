@@ -32,6 +32,7 @@ from pipecat.services.stt_service import SegmentedSTTService
 from pipecat.services.tts_service import TTSService
 from pipecat.utils.time import time_now_iso8601
 
+from .capabilities import SpeechTarget
 from .config import AgentSettings
 
 logger = logging.getLogger(__name__)
@@ -97,13 +98,14 @@ def _gateway_headers(settings: AgentSettings) -> dict[str, str]:
 class VoxStackSTTService(SegmentedSTTService):
     """Transcribe VAD segments through the gateway batch endpoint."""
 
-    def __init__(self, settings: AgentSettings, **kwargs) -> None:
+    def __init__(self, settings: AgentSettings, *, target: SpeechTarget | None = None, **kwargs) -> None:
         super().__init__(
             sample_rate=settings.sample_rate,
             trailing_silence_secs=settings.stt_trailing_silence,
             **kwargs,
         )
         self._agent_settings = settings
+        self._target = target or SpeechTarget(None, settings.stt_model, settings.stt_language)
         self._client = httpx.AsyncClient(
             timeout=httpx.Timeout(settings.stt_timeout)
         )
@@ -118,10 +120,12 @@ class VoxStackSTTService(SegmentedSTTService):
         settings = self._agent_settings
         files = {"file": ("segment.wav", audio, "audio/wav")}
         data = {"response_format": "json"}
-        if settings.stt_model:
-            data["model"] = settings.stt_model
-        if settings.stt_language:
-            data["language"] = settings.stt_language
+        if self._target.engine:
+            data["engine"] = self._target.engine
+        if self._target.model:
+            data["model"] = self._target.model
+        if self._target.language:
+            data["language"] = self._target.language
         audio_seconds = len(audio) / 2 / 16000
         logger.debug(
             "STT request: model=%s language=%s audio=%.1fs",
@@ -166,10 +170,14 @@ class VoxStackSTTService(SegmentedSTTService):
 class VoxStackTTSService(TTSService):
     """Synthesize speech through the gateway TTS endpoint."""
 
-    def __init__(self, settings: AgentSettings, voice: str | None = None, **kwargs) -> None:
+    def __init__(
+        self, settings: AgentSettings, voice: str | None = None,
+        *, target: SpeechTarget | None = None, **kwargs,
+    ) -> None:
         super().__init__(sample_rate=settings.sample_rate, **kwargs)
         self._agent_settings = settings
-        self._voice = voice or settings.tts_voice
+        self._voice = voice if target is not None else voice or settings.tts_voice
+        self._target = target or SpeechTarget(None, settings.tts_model, settings.tts_language)
         self._client = httpx.AsyncClient(
             timeout=httpx.Timeout(settings.tts_timeout)
         )
@@ -182,11 +190,15 @@ class VoxStackTTSService(TTSService):
         """Synthesize ``text``; yields one audio frame (base resamples it)."""
 
         settings = self._agent_settings
-        body: dict[str, object] = {"input": text, "voice": self._voice}
-        if settings.tts_model:
-            body["model"] = settings.tts_model
-        if settings.tts_language:
-            body["language"] = settings.tts_language
+        body: dict[str, object] = {"input": text}
+        if self._voice:
+            body["voice"] = self._voice
+        if self._target.engine:
+            body["engine"] = self._target.engine
+        if self._target.model:
+            body["model"] = self._target.model
+        if self._target.language:
+            body["language"] = self._target.language
         logger.debug(
             "TTS request: model=%s voice=%s chars=%d",
             body.get("model") or "<engine default>",

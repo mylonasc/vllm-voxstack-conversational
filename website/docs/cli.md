@@ -7,6 +7,8 @@ title: Factory CLI reference
 `python -m factory` inspects the model catalog, validates selections and
 emits Compose overrides — all offline (no docker, no models, no GPU).
 `services` prints static descriptors and `plan` is pure validate + plan.
+Tabular output aligns columns; long values truncate with `…` (middle for
+model ids, end for prose) — full values are one `get`/`status` away.
 
 Exit codes: **0** success, **2** usage or validation failure (`main` never
 raises; errors go to stderr).
@@ -33,7 +35,7 @@ voices, streaming, gateway compatibility, and the serving record
 
 ```bash
 python -m factory plan [--stt ID] [--tts ID] [--llm MODEL] \
-  [--stt-device cpu|cuda] [--tts-device cpu|cuda] [--dry-run] [--apply]
+  [--stt-device auto|cpu|cuda] [--tts-device auto|cpu|cuda] [--dry-run] [--apply]
 ```
 
 Validates the selection and prints ordered actions
@@ -76,7 +78,7 @@ Effective host ports: canonical `engines/ports.py` values plus
 
 ```bash
 python -m factory up [--stt ID] [--tts ID] [--llm MODEL] \
-  [--stt-device cpu|cuda] [--tts-device cpu|cuda] \
+  [--stt-device auto|cpu|cuda] [--tts-device auto|cpu|cuda] \
   [--out compose.factory.yaml] [--dry-run]
 ```
 

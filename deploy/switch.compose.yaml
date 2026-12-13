@@ -1,0 +1,5 @@
+# Policy overlay for the owned CPU switch lane. Engines are internal only.
+services:
+  api:
+    ports: !override
+      - "127.0.0.1:${VOXSTACK_SWITCH_PORT:-8100}:8100"

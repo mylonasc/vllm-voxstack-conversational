@@ -16,6 +16,61 @@ DEFAULT_STT_ID = "mistralai/Voxtral-Mini-4B-Realtime-2602"
 DEFAULT_TTS_ID = "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
 DEFAULT_LLM_MODEL = "gpt-4o"
 
+# Display caps for tabular output (columns stay aligned by construction).
+# IDs truncate in the middle (org prefix and variant suffix both matter);
+# prose truncates at the end. Full values are one `get`/`status` away.
+ID_MAX_WIDTH = 44
+LICENSE_MAX_WIDTH = 40
+IMAGE_MAX_WIDTH = 32
+
+
+def _truncate(text: str, width: int, side: str = "end") -> str:
+    """Shorten *text* to *width* chars, marking the cut with `…`.
+
+    `side="middle"` keeps both ends (`org/…variant`); `side="end"` keeps
+    the head. Short values pass through untouched.
+    """
+    if len(text) <= width:
+        return text
+    if width < 2:
+        return text[:width]
+    if side == "middle":
+        head = (width - 1 + 1) // 2  # ceil: the prefix carries the org
+        tail = (width - 1) // 2
+        return text[:head] + "…" + (text[len(text) - tail :] if tail else "")
+    return text[: width - 1] + "…"
+
+
+def _format_table(
+    headers: list[str],
+    rows: list[list[str]],
+    limits: dict[int, tuple[int, str]] | None = None,
+) -> list[str]:
+    """Left-aligned columns joined by ` | ` (header + one line per row).
+
+    *limits* maps a column index to `(max_width, side)`; capped cells are
+    truncated first, so every emitted line has the same length.
+    """
+    widths = [len(h) for h in headers]
+    cells: list[list[str]] = []
+    for row in rows:
+        line: list[str] = []
+        for index, cell in enumerate(row):
+            value = str(cell)
+            if limits and index in limits:
+                value = _truncate(value, *limits[index])
+            line.append(value)
+            widths[index] = max(widths[index], len(value))
+        cells.append(line)
+    lines = [
+        " | ".join(h.ljust(w) for h, w in zip(headers, widths, strict=True)).rstrip()
+    ]
+    for line in cells:
+        lines.append(
+            " | ".join(c.ljust(w) for c, w in zip(line, widths, strict=True)).rstrip()
+        )
+    return lines
+
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -37,8 +92,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p_plan.add_argument("--stt", default=DEFAULT_STT_ID)
     p_plan.add_argument("--tts", default=DEFAULT_TTS_ID)
     p_plan.add_argument("--llm", default=DEFAULT_LLM_MODEL)
-    p_plan.add_argument("--stt-device", choices=["cpu", "cuda"], default="cpu")
-    p_plan.add_argument("--tts-device", choices=["cpu", "cuda"], default="cpu")
+    p_plan.add_argument("--stt-device", choices=["auto", "cpu", "cuda"], default="auto")
+    p_plan.add_argument("--tts-device", choices=["auto", "cpu", "cuda"], default="auto")
     p_plan.add_argument(
         "--dry-run",
         action="store_true",
@@ -77,8 +132,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p_up.add_argument("--stt", default=DEFAULT_STT_ID)
     p_up.add_argument("--tts", default=DEFAULT_TTS_ID)
     p_up.add_argument("--llm", default=DEFAULT_LLM_MODEL)
-    p_up.add_argument("--stt-device", choices=["cpu", "cuda"], default="cpu")
-    p_up.add_argument("--tts-device", choices=["cpu", "cuda"], default="cpu")
+    p_up.add_argument("--stt-device", choices=["auto", "cpu", "cuda"], default="auto")
+    p_up.add_argument("--tts-device", choices=["auto", "cpu", "cuda"], default="auto")
     p_up.add_argument("--out", default="compose.factory.yaml")
     p_up.add_argument(
         "--dry-run",
@@ -94,10 +149,16 @@ def _cmd_list(args: argparse.Namespace) -> int:
     models = list_models(args.role)
     if args.compatible_only:
         models = [m for m in models if m.gateway_compatible]
-    for spec in models:
-        print(
-            f"{spec.id} | {spec.role} | {spec.runtime} | {spec.params} | {spec.license}"
-        )
+    rows = [
+        [spec.id, spec.role, spec.runtime, spec.params, spec.license]
+        for spec in models
+    ]
+    for line in _format_table(
+        ["MODEL", "ROLE", "RUNTIME", "PARAMS", "LICENSE"],
+        rows,
+        limits={0: (ID_MAX_WIDTH, "middle"), 4: (LICENSE_MAX_WIDTH, "end")},
+    ):
+        print(line)
     return 0
 
 
@@ -164,12 +225,22 @@ def _cmd_services(args: argparse.Namespace) -> int:
     from .services.manager import FakeServiceManager
 
     if args.services_command == "list":
-        for desc in list_services():
-            print(
-                f"{desc.family} | {desc.image} | "
-                f"{desc.host_port}->{desc.container_port} | "
-                f"{desc.gpu_class} | {desc.health_url}"
-            )
+        rows = [
+            [
+                desc.family,
+                desc.image,
+                f"{desc.host_port}->{desc.container_port}",
+                desc.gpu_class,
+                desc.health_url or "",
+            ]
+            for desc in list_services()
+        ]
+        for line in _format_table(
+            ["FAMILY", "IMAGE", "PORTS", "GPU", "HEALTH"],
+            rows,
+            limits={1: (IMAGE_MAX_WIDTH, "end")},
+        ):
+            print(line)
         return 0
     if args.services_command == "status":
         desc = describe_family(args.family)
@@ -219,18 +290,21 @@ def _cmd_ports(args: argparse.Namespace) -> int:
         pairs = [(args.family, desc)]
     else:
         pairs = [(d.family, d) for d in list_services()]
+    rows: list[list[str]] = []
+    remapped = False
     for fam, desc in pairs:
         if desc is None:  # pragma: no cover - defensive; list_services never yields None
             continue
         canon = _ports.canonical_host_port(fam)
-        overridden = (
-            f" (override {canon} -> {desc.host_port})"
-            if desc.host_port != canon
-            else ""
-        )
-        print(
-            f"{fam}: host={desc.host_port} container={desc.container_port}{overridden} [{_ports.env_name(fam)}]"
-        )
+        host = str(desc.host_port)
+        if desc.host_port != canon:
+            host += "*"
+            remapped = True
+        rows.append([fam, host, str(desc.container_port), _ports.env_name(fam)])
+    for line in _format_table(["FAMILY", "HOST", "CONTAINER", "ENV"], rows):
+        print(line)
+    if remapped:
+        print("* host port remapped from canonical via the ENV variable shown")
     return 0
 
 
@@ -251,8 +325,8 @@ def _cmd_up(args: argparse.Namespace) -> int:
             stt_id=stt_id,
             tts_id=tts_id,
             llm_model=getattr(args, "llm", DEFAULT_LLM_MODEL),
-            stt_device=getattr(args, "stt_device", "cpu"),
-            tts_device=getattr(args, "tts_device", "cpu"),
+            stt_device=getattr(args, "stt_device", "auto"),
+            tts_device=getattr(args, "tts_device", "auto"),
         )
         errors = validate(sel)
         if errors:

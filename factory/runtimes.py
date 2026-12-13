@@ -1,17 +1,18 @@
 """Factory runtime drivers (S03): supervisor-backed vLLM command builders.
 
-Thin adapters over :mod:`supervisor.supervisor` (stdlib-only). Drivers own
+Thin adapters over :mod:`apps.supervisor.vllm_supervisor` (stdlib-only). Drivers own
 per-runtime defaults and translate ``(ModelSpec, overrides)`` into
-``LoadOptions``; all CLI flags come from ``supervisor.build_command`` so the
+``LoadOptions``; all CLI flags come from ``apps.supervisor.build_command`` so the
 factory can never drift from the supervisor's golden commands.
+
+``apps.supervisor`` is imported lazily inside driver methods so ``import
+factory`` stays stdlib-only and works in images that do not ship the
+supervisor (e.g. custom-harness-only plans).
 """
 
 from __future__ import annotations
 
 from typing import Any, Protocol
-
-from supervisor.supervisor import LoadOptions
-from supervisor.supervisor import build_command as _build
 
 from .spec import ModelSpec
 
@@ -78,6 +79,13 @@ def _merge(defaults: dict[str, Any], overrides: dict | None) -> dict[str, Any]:
     }
 
 
+def _supervisor():
+    """Import supervisor lazily so ``import factory`` stays stdlib-only."""
+    from apps.supervisor import vllm_supervisor as sup
+
+    return sup
+
+
 class VllmDriver:
     """Driver for ``runtime="vllm"`` (Voxtral streaming-ASR family)."""
 
@@ -96,9 +104,10 @@ class VllmDriver:
             )
         return errors
 
-    def _options(self, spec: ModelSpec, overrides: dict | None = None) -> LoadOptions:
+    def _options(self, spec: ModelSpec, overrides: dict | None = None):
         merged = _merge(_VLLM_DEFAULTS, overrides)
-        return LoadOptions(
+        sup = _supervisor()
+        return sup.LoadOptions(
             model=spec.id,
             model_family="voxtral",
             max_model_len=merged["max_model_len"],
@@ -111,7 +120,7 @@ class VllmDriver:
     def build_command(
         self, spec: ModelSpec, overrides: dict | None = None
     ) -> list[str]:
-        return _build(self._options(spec, overrides), port=8000)
+        return _supervisor().build_command(self._options(spec, overrides), port=8000)
 
     def supervisor_payload(
         self, spec: ModelSpec, overrides: dict | None = None
@@ -138,9 +147,10 @@ class VllmOmniDriver:
             )
         return errors
 
-    def _options(self, spec: ModelSpec, overrides: dict | None = None) -> LoadOptions:
+    def _options(self, spec: ModelSpec, overrides: dict | None = None):
         merged = _merge(_VLLM_OMNI_DEFAULTS, overrides)
-        return LoadOptions(
+        sup = _supervisor()
+        return sup.LoadOptions(
             model=spec.id,
             model_family="qwen3-tts",
             max_model_len=merged["max_model_len"],
@@ -155,7 +165,7 @@ class VllmOmniDriver:
     ) -> list[str]:
         # All --omni / --trust-remote-code / --deploy-config flags come from
         # the supervisor; never reimplemented here.
-        return _build(self._options(spec, overrides), port=8000)
+        return _supervisor().build_command(self._options(spec, overrides), port=8000)
 
     def supervisor_payload(
         self, spec: ModelSpec, overrides: dict | None = None

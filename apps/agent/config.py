@@ -43,6 +43,10 @@ class AgentSettings(BaseSettings):
     stt_model: str | None = None
     stt_language: str | None = None
     stt_timeout: float = Field(default=120.0, gt=0)
+    # Optional full endpoint overrides. Factory plans use the canonical
+    # gateway endpoints and do not need these overrides.
+    stt_url_override: str | None = Field(default=None, validation_alias="STT_URL")
+    tts_url_override: str | None = Field(default=None, validation_alias="TTS_URL")
 
     # TTS voice and model sent with synthesis requests. Empty model means "let
     # the gateway decide" (its TTS engine's served model).
@@ -56,9 +60,8 @@ class AgentSettings(BaseSettings):
     # names with a 400) — the dropdown exists precisely so operators can only
     # pick valid ones instead of discovering this per request.
     tts_voices: str = "ryan"
-    # Whether the TTS engine supports voice cloning from an audio prompt.
-    # When true the UI also offers recording a sample, stored server-side and
-    # selectable as clone:<id>. Qwen3-TTS CustomVoice does not clone.
+    # Retained for compatibility; uploads stay disabled until the selected
+    # engine can resolve agent clone references end to end.
     voice_cloning: bool = False
 
     @field_validator("voice_cloning", mode="before")
@@ -128,10 +131,14 @@ class AgentSettings(BaseSettings):
 
     @property
     def stt_url(self) -> str:
+        if self.stt_url_override and self.stt_url_override.strip():
+            return self.stt_url_override.strip().rstrip("/")
         return f"{self.gateway_base_url}/v1/audio/transcriptions"
 
     @property
     def tts_url(self) -> str:
+        if self.tts_url_override and self.tts_url_override.strip():
+            return self.tts_url_override.strip().rstrip("/")
         return f"{self.gateway_base_url}/v1/audio/speech"
 
     @property

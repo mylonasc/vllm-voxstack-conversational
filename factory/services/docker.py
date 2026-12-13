@@ -2,7 +2,7 @@
 
 Wraps the ``docker`` CLI via :mod:`subprocess` and probes the harness HTTP
 surface (``/health``, ``/ready``) via :mod:`urllib`, mirroring
-``supervisor/supervisor.py`` style. No docker SDK, no httpx.
+``apps/supervisor/vllm_supervisor.py`` style. No docker SDK, no httpx.
 
 The class below structurally implements the ``ServiceManager`` protocol from
 ``factory/services/manager.py`` (same method names: ``list_services``,
@@ -18,6 +18,7 @@ injectable so unit tests run without docker.
 
 from __future__ import annotations
 
+import json
 import subprocess
 import time
 import urllib.error
@@ -25,6 +26,7 @@ import urllib.request
 from collections.abc import Callable, Sequence
 from typing import Any
 
+from ..catalog import get_model
 from .descriptor import describe_family, docker_run_args
 from .descriptor import list_services as _list_descriptors
 
@@ -70,6 +72,24 @@ def _safe_http_get(http_get: HttpGet, url: str) -> tuple[int, bytes]:
         return int(status), body
     except Exception:
         return 0, b""
+
+
+def _reports_model(body: bytes, expected: str) -> bool:
+    try:
+        payload = json.loads(body)
+    except (ValueError, UnicodeError):
+        return False
+    if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+        return False
+    for entry in payload["data"]:
+        if not isinstance(entry, dict):
+            continue
+        caps = entry.get("capabilities")
+        provenance = caps.get("provenance") if isinstance(caps, dict) else None
+        reported = provenance.get("model") if isinstance(provenance, dict) else None
+        if (reported or entry.get("id")) == expected:
+            return True
+    return False
 
 
 class DockerServiceManager:
@@ -142,8 +162,10 @@ class DockerServiceManager:
     def start(
         self,
         family: str,
-        device: str = "cpu",
+        device: str = "auto",
         extra_env: dict[str, str] | None = None,
+        *,
+        model_id: str | None = None,
     ) -> dict:
         """Run the family detached; failures return ``{'started': False, ...}``."""
         name = _container_name(family)
@@ -158,10 +180,9 @@ class DockerServiceManager:
                 "device": device,
                 "error": f"unknown family {family!r}",
             }
-        cmd = docker_run_args(desc, device=device, extra_env=extra_env)
-        cmd = [cmd[0], cmd[1], "-d", *cmd[2:]]
         try:
-            result = self._runner(cmd)
+            cmd = docker_run_args(desc, device=device, extra_env=extra_env, model_id=model_id)
+            result = self._runner([cmd[0], cmd[1], "-d", *cmd[2:]])
         except subprocess.CalledProcessError as exc:
             detail = str(exc.stderr or exc.stdout or exc).strip()
             return self._start_error(family, name, desc.host_port, device, detail)
@@ -187,8 +208,8 @@ class DockerServiceManager:
             "family": family,
             "name": name,
             "port": desc.host_port,
-            "device": device,
-            "image": desc.image,
+            "device": "cuda" if "--gpus" in cmd else "cpu",
+            "image": cmd[-1],
             "container_id": container_id,
         }
 
@@ -277,12 +298,19 @@ class DockerServiceManager:
         except Exception:
             return ""
 
-    def wait_ready(self, family: str, timeout: float = 300.0) -> bool:
-        """Poll ``GET /ready`` every 2s until 200 or ``timeout``; never raises."""
+    def wait_ready(
+        self, family: str, timeout: float = 300.0, *, model_id: str | None = None,
+    ) -> bool:
+        """Poll readiness and, when requested, verify the active model identity."""
         try:
             desc = describe_family(family)
             if desc is None or not desc.ready_url:
                 return False
+            if model_id is not None:
+                spec = get_model(model_id)
+                if (spec is None or spec.family != family or spec.runtime != "custom-harness"
+                        or not desc.models_url):
+                    return False
             try:
                 timeout_s = max(0.0, float(timeout))
             except (TypeError, ValueError):
@@ -290,9 +318,15 @@ class DockerServiceManager:
             url = desc.ready_url
             deadline = time.monotonic() + timeout_s
             while True:
-                code, _ = _safe_http_get(self._http_get, url)
+                code, body = _safe_http_get(self._http_get, url)
                 if code == 200:
-                    return True
+                    if model_id is None:
+                        return True
+                    assert desc.models_url is not None
+                    if url != desc.models_url:
+                        code, body = _safe_http_get(self._http_get, desc.models_url)
+                    if code == 200 and _reports_model(body, model_id):
+                        return True
                 now = time.monotonic()
                 if now >= deadline:
                     return False

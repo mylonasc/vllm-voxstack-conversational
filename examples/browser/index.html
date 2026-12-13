@@ -121,8 +121,8 @@
       <div id="backend-warning" class="backend-warning" role="alert" hidden></div>
       <h1>VoxStack speech demo</h1>
       <p class="lede">
-        Captures microphone audio, downsamples it to 16 kHz PCM16 and streams it
-        to <code>/v1/stream</code>. For text-to-speech, see the
+        Streams microphone audio to <code>/v1/stream</code> for realtime
+        engines, or uploads an audio file for batch transcription. For text-to-speech, see the
         <a href="/tts.html" style="color: var(--accent)">TTS demo</a>. For the
         full pipeline (agent loop), see the
         <a href="/agent.html" style="color: var(--accent)">voice agent demo</a>;
@@ -137,8 +137,12 @@
             <input id="url" value="http://localhost:8100" />
           </label>
           <label>
-            Model
-            <input id="model" value="mistralai/Voxtral-Mini-4B-Realtime-2602" />
+            Engine (from GET /engines)
+            <select id="engine"></select>
+          </label>
+          <label>
+            Served model
+            <input id="model" readonly />
           </label>
           <label>
             API key (optional)
@@ -146,12 +150,18 @@
           </label>
           <label>
             Language (optional)
-            <input id="language" placeholder="en, fr, de, ..." />
+            <select id="language"></select>
+          </label>
+          <label id="file-label" hidden>
+            Audio file (batch transcription)
+            <input id="file" type="file" accept="audio/wav,audio/*" />
           </label>
         </div>
         <div class="actions">
-          <button id="start">Start</button>
+          <button id="start" disabled>Start</button>
           <button id="stop" class="secondary" disabled>Stop</button>
+          <button id="upload" class="secondary" hidden>Transcribe file</button>
+          <button id="refresh" type="button" class="secondary">Refresh engines</button>
           <span id="status" class="status">Idle</span>
         </div>
         <p class="note">
@@ -174,7 +184,9 @@
       </div>
     </main>
 
-    <script>
+    <script type="module">
+      import { enginePicker, resetSpeechFields } from "./speech.mjs";
+
       const TARGET_RATE = 16000;
       const $ = (id) => document.getElementById(id);
 
@@ -184,15 +196,17 @@
       let sourceNode = null;
       let processorNode = null;
       let stopping = false;
+      let starting = false;
+      let uploading = false;
       let finalText = "";
       let partialText = "";
 
-      function buildUrl(base, model, language) {
-        const url = new URL(base);
+      function buildUrl(base, choice, language) {
+        const url = new URL(base.replace(/\/+$/, "") + "/v1/stream");
         url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-        url.pathname = "/v1/stream";
         url.search = "";
-        url.searchParams.set("model", model);
+        url.searchParams.set("engine", choice.id);
+        url.searchParams.set("model", choice.model);
         if (language) url.searchParams.set("language", language);
         return url.toString();
       }
@@ -232,6 +246,66 @@
         }
       }
 
+      const engines = enginePicker($("engine"), "stt", () => {
+        resetSpeechFields(engines.selected(), { model: $("model"), language: $("language") });
+        updateActions();
+      }, setStatus);
+
+      function loadEngines() {
+        return engines.load($("url").value.trim().replace(/\/+$/, ""), $("apiKey").value.trim());
+      }
+
+      function updateActions() {
+        const choice = engines.selected();
+        const busy = starting || !!socket || uploading;
+        $("file-label").hidden = !choice?.batch;
+        $("upload").hidden = !choice?.batch;
+        $("upload").disabled = busy || !choice?.batch;
+        $("start").disabled = busy || !choice?.realtime;
+        $("stop").disabled = socket?.readyState !== WebSocket.OPEN || stopping;
+        for (const field of ["url", "engine", "apiKey", "refresh", "language"]) $(field).disabled = busy;
+      }
+
+      async function transcribeFile() {
+        const choice = engines.selected();
+        if (!choice?.batch || socket || starting || uploading) return;
+        const base = $("url").value.trim().replace(/\/+$/, "");
+        const apiKey = $("apiKey").value.trim();
+        const file = $("file").files[0];
+        if (!file) {
+          setStatus("Pick an audio file first", "error");
+          return;
+        }
+        const form = new FormData();
+        form.append("file", file, file.name);
+        form.append("engine", choice.id);
+        form.append("model", choice.model);
+        const language = $("language").value.trim();
+        if (language) form.append("language", language);
+        const headers = apiKey ? { Authorization: "Bearer " + apiKey } : {};
+        uploading = true;
+        updateActions();
+        setStatus("Transcribing");
+        try {
+          const response = await fetch(
+            base + "/v1/audio/transcriptions",
+            { method: "POST", headers, body: form },
+          );
+          if (!response.ok) throw new Error(await response.text());
+          const payload = await response.json();
+          finalText += (payload.text || "") + "\n";
+          render();
+          pushEvent("transcription.done via " + choice.id);
+          setStatus("Done", "live");
+        } catch (error) {
+          setStatus("Error", "error");
+          pushEvent("error: " + (error.message || String(error)));
+        } finally {
+          uploading = false;
+          updateActions();
+        }
+      }
+
       function pushEvent(text) {
         const item = document.createElement("li");
         item.textContent = text;
@@ -248,13 +322,6 @@
             ? `<span class="partial">${escapeHtml(partialText)}</span>`
             : "") ||
           '<span class="placeholder">Press Start and speak.</span>';
-      }
-
-      function escapeHtml(text) {
-        return text
-          .replaceAll("&", "&amp;")
-          .replaceAll("<", "&lt;")
-          .replaceAll(">", "&gt;");
       }
 
       function downsample(buffer, inputRate, outputRate) {
@@ -282,7 +349,10 @@
       }
 
       async function start() {
-        stop(true);
+        const choice = engines.selected();
+        if (!choice?.realtime || socket || starting || uploading) return;
+        starting = true;
+        updateActions();
         finalText = "";
         partialText = "";
         stopping = false;
@@ -290,7 +360,6 @@
         $("events").textContent = "";
 
         const base = $("url").value.trim();
-        const model = $("model").value.trim();
         const apiKey = $("apiKey").value.trim();
         const language = $("language").value.trim();
 
@@ -304,6 +373,8 @@
             },
           });
         } catch (error) {
+          starting = false;
+          updateActions();
           setStatus("Microphone unavailable", "error");
           pushEvent(error.message || String(error));
           return;
@@ -312,10 +383,20 @@
         const protocols = apiKey
           ? ["openai-insecure-api-key." + apiKey]
           : undefined;
-        const wsUrl = buildUrl(base, model, language);
-        setStatus("Connecting");
-
-        socket = new WebSocket(wsUrl, protocols);
+        let wsUrl;
+        try {
+          wsUrl = buildUrl(base, choice, language);
+          socket = new WebSocket(wsUrl, protocols);
+          setStatus("Connecting");
+        } catch (error) {
+          setStatus("Invalid gateway connection settings", "error");
+          pushEvent(error.message || String(error));
+          cleanup();
+          return;
+        } finally {
+          starting = false;
+          updateActions();
+        }
 
         socket.onopen = () => {
           setStatus("Live", "live");
@@ -341,8 +422,7 @@
           sourceNode.connect(processorNode);
           processorNode.connect(audioContext.destination);
 
-          $("start").disabled = true;
-          $("stop").disabled = false;
+          updateActions();
         };
 
         socket.onmessage = (message) => {
@@ -386,22 +466,24 @@
         socket.onclose = (event) => {
           pushEvent(`closed ${event.code}${event.reason ? ": " + event.reason : ""}`);
           cleanup();
-          setStatus("Idle");
+          setStatus(event.code === 1000 ? "Idle" : event.reason || "Connection closed", event.code === 1000 ? undefined : "error");
         };
       }
 
-      function stop(silent) {
+      function stop() {
         if (!socket || socket.readyState !== WebSocket.OPEN) {
           cleanup();
           return;
         }
         stopping = true;
+        updateActions();
         setStatus("Finishing");
         socket.send(JSON.stringify({ type: "input_audio_buffer.commit", final: true }));
-        if (!silent) pushEvent("sent final commit");
+        pushEvent("sent final commit");
         // Fallback: if the server never sends done, close after 30 seconds.
+        const finishing = socket;
         setTimeout(() => {
-          if (stopping) closeSocket();
+          if (socket === finishing && stopping) closeSocket();
         }, 30000);
       }
 
@@ -426,14 +508,17 @@
         audioContext = null;
         socket = null;
         stopping = false;
-        $("start").disabled = false;
-        $("stop").disabled = true;
+        updateActions();
       }
 
-      $("url").addEventListener("change", checkBackend);
+      $("url").addEventListener("change", () => { checkBackend(); loadEngines(); });
+      $("apiKey").addEventListener("change", loadEngines);
+      $("refresh").addEventListener("click", loadEngines);
+      $("upload").addEventListener("click", transcribeFile);
       checkBackend();
+      loadEngines();
       $("start").addEventListener("click", start);
-      $("stop").addEventListener("click", () => stop(false));
+      $("stop").addEventListener("click", stop);
     </script>
   </body>
 </html>

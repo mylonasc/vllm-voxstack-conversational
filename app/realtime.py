@@ -125,10 +125,25 @@ async def _run_bridge(
             logger.debug("WebSocket bridge task ended with an error", exc_info=result)
 
 
+def _changes_bound_model(frame: str | bytes, model: str) -> bool:
+    try:
+        event = json.loads(frame)
+    except (ValueError, UnicodeError):
+        return False  # let the upstream handle malformed protocol frames
+    if not isinstance(event, dict) or event.get("type") != "session.update":
+        return False
+    session = event.get("session")
+    return ("model" in event and event["model"] != model) or (
+        isinstance(session, dict) and "model" in session and session["model"] != model
+    )
+
+
 async def handle_realtime_passthrough(
     websocket: WebSocket,
     settings: Settings,
     limiter: SessionLimiter,
+    *,
+    bound_model: str | None = None,
 ) -> None:
     """Transparently proxy the OpenAI Realtime WebSocket protocol to vLLM."""
 
@@ -144,7 +159,7 @@ async def handle_realtime_passthrough(
         await _safe_close(websocket, 1013, "Too many active sessions")
         return
 
-    model = websocket.query_params.get("model") or settings.current_model()
+    model = bound_model or websocket.query_params.get("model") or settings.current_model()
 
     try:
         # Never forward the browser credential subprotocol to vLLM; it is a
@@ -167,12 +182,14 @@ async def handle_realtime_passthrough(
                     message = await websocket.receive()
                     if message["type"] == "websocket.disconnect":
                         return
-                    text = message.get("text")
-                    data = message.get("bytes")
-                    if text is not None:
-                        await upstream.send(text)
-                    elif data is not None:
-                        await upstream.send(data)
+                    frame = message.get("text")
+                    if frame is None:
+                        frame = message.get("bytes")
+                    if frame is not None:
+                        if bound_model and _changes_bound_model(frame, bound_model):
+                            await _safe_close(websocket, 1008, "Model does not match the selected engine")
+                            return
+                        await upstream.send(frame)
 
             async def upstream_to_client() -> None:
                 try:

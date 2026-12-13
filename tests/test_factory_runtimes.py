@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import pytest
 
+from apps.supervisor.vllm_supervisor import LoadOptions
+from apps.supervisor.vllm_supervisor import build_command as direct_build
 from factory.catalog import get_model
 from factory.runtimes import VllmDriver, VllmOmniDriver, get_driver
-from supervisor.supervisor import LoadOptions
-from supervisor.supervisor import build_command as direct_build
 
 VOXTRAL_ID = "mistralai/Voxtral-Mini-4B-Realtime-2602"
 QWEN_ID = "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"

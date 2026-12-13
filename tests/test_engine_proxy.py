@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 import pytest
+from starlette.websockets import WebSocketDisconnect
 
 STATE: dict = {"hits": 0}
 
@@ -29,7 +30,17 @@ class EngineHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
         STATE["hits"] += 1
         path = self.path.split("?", 1)[0]
-        if path == "/health":
+        if path in {"/asr/ready", "/tts/ready", "/ready"}:
+            code = STATE.get("ready", 200)
+            self._json(code, {"status": "ready" if code == 200 else "warming"})
+        elif path in {"/asr/v1/models", "/tts/v1/models", "/v1/models"}:
+            tts = path.startswith("/tts")
+            model = "Ekam/Libra-TTS" if tts else STATE.get("stt_model", "Qwen/Qwen3-ASR-0.6B-hf")
+            caps = {"tasks": ["synthesize"], "voices": ["nina"], "languages": ["en"]} if tts else {
+                "tasks": ["transcribe-batch"],
+            }
+            self._json(200, {"data": [{"id": model, "capabilities": caps}]})
+        elif path == "/health":
             self._json(200, {"status": "ok"})
         elif self.path.startswith("/boom"):
             self._json(500, {"message": "engine blew up", "code": "internal",
@@ -52,7 +63,16 @@ class EngineHandler(BaseHTTPRequestHandler):
         body = self.rfile.read(length)
         path = self.path.split("?", 1)[0]
         STATE["hits"] += 1
-        if path.startswith("/echo"):
+        if path == "/asr/v1/audio/transcriptions":
+            STATE["asr_body"] = body
+            self._json(200, {"text": "bound transcription"})
+        elif path == "/tts/v1/audio/speech":
+            STATE["tts_body"] = json.loads(body)
+            if STATE["tts_body"].get("stream"):
+                self._json(200, b'data: {"audio":"AAE=","sample_rate":24000}\n\n', "text/event-stream")
+            else:
+                self._json(200, b"WAV", "audio/wav")
+        elif path.startswith("/echo"):
             self.send_response(200)
             self.send_header("Content-Type", self.headers.get("Content-Type", "text/plain"))
             self.send_header("Content-Length", str(len(body)))
@@ -80,17 +100,102 @@ def engine_url() -> str:
 
 @pytest.fixture(autouse=True)
 def reset_state():
+    STATE.clear()
     STATE["hits"] = 0
     yield
 
 
-def test_list_shows_configured_and_default_urls(make_client, engine_url) -> None:
+def test_list_shows_only_configured_engines_without_private_urls(make_client, engine_url) -> None:
     client = make_client(engine_base_urls={"faster-whisper": engine_url})
     body = client.get("/engines").json()
     by_id = {entry["id"]: entry for entry in body["data"]}
-    assert by_id["faster-whisper"]["url"] == engine_url
-    assert by_id["pocket-tts"]["url"] == "http://127.0.0.1:8016"
-    assert len(by_id) == 7
+    assert all("url" not in entry for entry in by_id.values())
+    assert by_id["faster-whisper"]["role"] == "stt"
+    assert by_id["faster-whisper"]["runtime"] == "custom-harness"
+    assert by_id["faster-whisper"]["status"] == "ready"
+    # Residents are part of the same inventory (not proxy targets).
+    assert by_id["voxtral"]["role"] == "stt"
+    assert by_id["voxtral"]["runtime"] == "vllm"
+    assert by_id["qwen3-tts"]["role"] == "tts"
+    assert by_id["qwen3-tts"]["runtime"] == "vllm-omni"
+    assert set(by_id) == {"voxtral", "qwen3-tts", "faster-whisper"}
+
+
+@pytest.fixture()
+def bound_client(make_client, engine_url):
+    return make_client(engine_bindings=[
+        {"id": "qwen3-asr", "role": "stt", "model": "Qwen/Qwen3-ASR-0.6B-hf",
+         "base_url": engine_url + "/asr", "runtime": "custom-harness"},
+        {"id": "libra-tts", "role": "tts", "model": "Ekam/Libra-TTS",
+         "base_url": engine_url + "/tts", "runtime": "custom-harness", "default_language": "en"},
+    ])
+
+
+def test_binding_drives_discovery_and_canonical_dispatch(bound_client) -> None:
+    inventory = {row["id"]: row for row in bound_client.get("/engines").json()["data"]}
+    assert set(inventory) == {"qwen3-asr", "libra-tts"}
+    assert all(row["default"] and row["status"] == "ready" for row in inventory.values())
+    assert inventory["libra-tts"]["capabilities"]["voices"] == ["nina"]
+    assert bound_client.get("/ready").status_code == 200
+    assert {row["id"] for row in bound_client.get("/v1/models").json()["data"]} == {
+        "Qwen/Qwen3-ASR-0.6B-hf", "Ekam/Libra-TTS",
+    }
+    response = bound_client.post("/v1/audio/transcriptions", files={"file": ("clip.pcm", b"\0\1" * 20)})
+    assert response.json() == {"text": "bound transcription"}
+    assert b"RIFF" in STATE["asr_body"] and b"Qwen/Qwen3-ASR-0.6B-hf" in STATE["asr_body"]
+    response = bound_client.post("/v1/audio/speech", json={"input": "hello", "engine": "libra-tts"})
+    assert response.content == b"WAV"
+    assert STATE["tts_body"] == {"input": "hello", "model": "Ekam/Libra-TTS", "voice": "nina", "language": "en"}
+    response = bound_client.post("/v1/audio/speech", json={"input": "hello", "stream": True})
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert '"audio":"AAE="' in response.text
+
+
+def test_binding_rejects_wrong_model_and_batch_only_websocket(bound_client) -> None:
+    response = bound_client.post("/v1/audio/speech", json={"input": "hello", "model": "wrong"})
+    assert response.status_code == 400
+    assert "tts_body" not in STATE
+    STATE["stt_model"] = "Qwen/Qwen3-ASR-1.7B-hf"
+    assert bound_client.get("/ready").status_code == 503
+    response = bound_client.post("/v1/audio/transcriptions", files={"file": ("clip.pcm", b"\0\1")})
+    assert response.status_code == 503 and "model_mismatch" in response.json()["message"]
+    assert "asr_body" not in STATE
+    STATE.pop("stt_model")
+    with pytest.raises(WebSocketDisconnect) as exc, bound_client.websocket_connect("/v1/stream") as ws:
+        ws.receive_text()
+    assert exc.value.code == 1008
+
+
+def test_loading_default_does_not_dispatch(bound_client) -> None:
+    STATE["ready"] = 503
+    inventory = bound_client.get("/engines").json()
+    assert inventory["managed"] is True
+    assert all(row["status_detail"] == "Readiness probe returned HTTP 503." for row in inventory["data"])
+    assert bound_client.get("/v1/models").json()["data"] == []
+    assert bound_client.get("/ready").json()["engines"]["libra-tts"] == "loading"
+    reply = bound_client.post("/v1/audio/speech", json={"input": "hello"})
+    assert reply.status_code == 503 and reply.json()["retryable"] is True
+    assert "tts_body" not in STATE
+
+
+@pytest.mark.parametrize("update", [{"model": "other"}, {"session": {"model": "other"}}])
+def test_bound_realtime_does_not_forward_model_changes(make_client, fake_vllm, monkeypatch, update) -> None:
+    from app.engine_inventory import ObservedEngine
+
+    async def ready(settings, client, binding):
+        return ObservedEngine(binding, "ready", binding.model, {"tasks": ["transcribe-streaming"]})
+
+    monkeypatch.setattr("app.main.observe", ready)
+    client = make_client(engine_bindings=[{
+        "id": "voxtral", "role": "stt", "model": "bound-model", "runtime": "vllm",
+        "base_url": f"http://127.0.0.1:{fake_vllm.port}",
+    }])
+    with pytest.raises(WebSocketDisconnect) as exc, client.websocket_connect("/v1/realtime") as ws:
+        assert ws.receive_json()["type"] == "session.created"
+        ws.send_json({"type": "session.update", **update})
+        ws.receive_text()
+    assert exc.value.code == 1008
+    assert fake_vllm.received == []
 
 
 def test_unknown_family_is_404(make_client, engine_url) -> None:

@@ -23,10 +23,12 @@ The public surface is intentionally small:
 
 from __future__ import annotations
 
+import io
 import logging
 import shutil
 import tempfile
 import time
+import wave
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -59,9 +61,17 @@ from .audio import (
     is_raw_pcm,
     save_upload,
 )
-from .auth import authenticate_http
+from .auth import authenticate_http, authenticate_websocket
 from .batch import BatchTimeoutError, BatchTranscriptionError, transcribe_audio
 from .config import Settings, get_settings
+from .engine_inventory import (
+    ObservedEngine,
+    Role,
+    inventory,
+    observe,
+    select_binding,
+    upstream_headers,
+)
 from .realtime import (
     SessionLimiter,
     handle_realtime_passthrough,
@@ -180,8 +190,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def _reject(code: str, message: str, status: int) -> JSONResponse:
         return JSONResponse(
             status_code=status,
-            content={"message": message, "code": code, "retryable": False},
+            content={"message": message, "code": code, "retryable": status == 503},
         )
+
+    async def _resolve_engine(
+        client: httpx.AsyncClient, role: Role, engine: str | None, model: str | None,
+    ) -> ObservedEngine | JSONResponse | None:
+        if settings.engine_bindings is None and engine is None:
+            return None  # unplanned resident workflow
+        try:
+            binding = select_binding(settings, role, engine)
+        except ValueError as exc:
+            logger.warning(
+                "Unsupported engine capability request: role=%s engine=%s",
+                role,
+                engine,
+                exc_info=exc,
+            )
+            return _reject("unsupported_capability", "Unsupported capability request", 404)
+        if model and binding.model and binding.model != model:
+            return _reject("unsupported_capability", "Model does not match the selected engine", 400)
+        selected = await observe(settings, client, binding)
+        if selected.status != "ready":
+            return _reject("engine_loading", f"Engine {binding.id}: {selected.status}", 503)
+        if model and selected.model != model:
+            return _reject("unsupported_capability", "Model does not match the selected engine", 400)
+        return selected
 
     def _check_language(caps: dict, language: str | None) -> JSONResponse | None:
         declared = caps.get("languages") or []
@@ -233,6 +267,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/ready")
     async def ready(request: Request) -> JSONResponse:
         client: httpx.AsyncClient = request.app.state.http_client
+        if settings.engine_bindings is not None:
+            items = await inventory(settings, client)
+            healthy = bool(items) and all(item.status == "ready" for item in items)
+            return JSONResponse(
+                status_code=200 if healthy else 503,
+                content={"status": "ready" if healthy else "unavailable",
+                         "engines": {item.binding.id: item.status for item in items}},
+            )
         url = settings.upstream_http_url("/health")
         # Readiness is gated on warm() (EIFN-08): descriptors built and warm
         # done in lifespan. Reported on every branch; upstream reachable but
@@ -284,6 +326,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/v1/models", dependencies=[Depends(require_api_key)])
     async def list_models(request: Request) -> dict[str, object]:
+        if settings.engine_bindings is not None:
+            active = await inventory(settings, request.app.state.http_client)
+            return {"object": "list", "data": [
+                {"id": item.model, "object": "model", "created": 0,
+                 "owned_by": "voxstack", "capabilities": item.capabilities,
+                 "engine": item.binding.id, "role": item.binding.role}
+                for item in active if item.status == "ready"
+            ]}
         stt_model = settings.current_model()
         tts_model = settings.current_tts_model()
         caps = getattr(request.app.state, "engine_capabilities", {}) or {}
@@ -308,20 +358,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Engine proxy: one front door for every custom engine (/engines/*)
     # ------------------------------------------------------------------
     @app.get("/engines", dependencies=[Depends(require_api_key)])
-    async def list_engines() -> dict[str, object]:
-        from app.config import ENGINE_FAMILIES
-
-        return {
-            "object": "list",
-            "data": [
-                {
-                    "id": family,
-                    "object": "engine",
-                    "url": settings.engine_base_url(family),
-                }
-                for family in ENGINE_FAMILIES
-            ],
-        }
+    async def list_engines(request: Request) -> dict[str, object]:
+        data = []
+        seen = set()
+        for item in await inventory(settings, request.app.state.http_client):
+            data.append(item.public(default=item.binding.role not in seen))
+            seen.add(item.binding.role)
+        return {"object": "list", "managed": settings.engine_bindings is not None, "data": data}
 
     @app.api_route(
         "/engines/{family}/{path:path}",
@@ -412,19 +455,48 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # ------------------------------------------------------------------
     # Realtime WebSockets
     # ------------------------------------------------------------------
+    async def _realtime_settings(websocket: WebSocket) -> Settings | None:
+        engine = websocket.query_params.get("engine")
+        if settings.engine_bindings is None and engine is None:
+            return settings
+        if not authenticate_websocket(websocket, settings)[0]:
+            await websocket.accept()
+            await websocket.close(code=1008, reason="Unauthorized")
+            return None
+        selected = await _resolve_engine(
+            websocket.app.state.http_client, "stt", engine, websocket.query_params.get("model"),
+        )
+        if not isinstance(selected, ObservedEngine) or selected.binding.runtime != "vllm" or (
+            "transcribe-streaming" not in (selected.capabilities or {}).get("tasks", [])
+        ):
+            await websocket.accept()
+            await websocket.close(code=1008, reason="No ready realtime STT engine selected")
+            return None
+        return settings.model_copy(update={
+            "vllm_base_url": str(selected.binding.base_url).rstrip("/"),
+            "admin_state_file": None, "served_model": selected.model,
+        })
+
     @app.websocket("/v1/realtime")
     async def realtime_endpoint(websocket: WebSocket) -> None:
+        route = await _realtime_settings(websocket)
+        if route is None:
+            return
         await handle_realtime_passthrough(
             websocket,
-            websocket.app.state.settings,
+            route,
             websocket.app.state.limiter,
+            bound_model=route.current_model() if route is not settings else None,
         )
 
     @app.websocket("/v1/stream")
     async def stream_endpoint(websocket: WebSocket) -> None:
+        route = await _realtime_settings(websocket)
+        if route is None:
+            return
         await handle_simple_stream(
             websocket,
-            websocket.app.state.settings,
+            route,
             websocket.app.state.limiter,
         )
 
@@ -439,7 +511,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         language: Annotated[str | None, Form()] = None,
         prompt: Annotated[str | None, Form()] = None,
         response_format: Annotated[str, Form()] = "json",
+        engine: Annotated[str | None, Form()] = None,
     ):
+        client: httpx.AsyncClient = request.app.state.http_client
+        selected = await _resolve_engine(client, "stt", engine, model)
+        if isinstance(selected, JSONResponse):
+            return selected
+        if selected and "transcribe-batch" not in (selected.capabilities or {}).get("tasks", []):
+            return _reject("unsupported_capability", "Selected engine does not support batch STT", 400)
         limiter: SessionLimiter = request.app.state.limiter
         if not await limiter.acquire():
             raise HTTPException(
@@ -447,7 +526,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 detail="Too many active transcription sessions; retry shortly",
             )
 
-        rejected = _check_language(_engine_caps(request, "stt"), language)
+        caps = (selected.capabilities or {}) if selected else _engine_caps(request, "stt")
+        rejected = _check_language(caps, language)
         if rejected is not None:
             limiter.release()
             return rejected
@@ -484,14 +564,38 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     f"{settings.max_audio_seconds:g}s"
                 )
 
-            result = await transcribe_audio(
-                settings,
-                pcm_path,
-                model=model or settings.current_model(),
-                language=language,
-                prompt=prompt,
-                timeout=settings.batch_timeout,
-            )
+            if selected and selected.binding.runtime == "custom-harness":
+                data = {"model": selected.model, "response_format": "json"}
+                if language:
+                    data["language"] = language
+                if prompt:
+                    data["prompt"] = prompt
+                wav = io.BytesIO()
+                with wave.open(wav, "wb") as audio:
+                    audio.setparams((1, 2, settings.sample_rate, 0, "NONE", "not compressed"))
+                    audio.writeframes(pcm_path.read_bytes())
+                url = str(selected.binding.base_url).rstrip("/") + "/v1/audio/transcriptions"
+                upstream = await client.post(
+                    url, files={"file": ("audio.wav", wav.getvalue(), "audio/wav")}, data=data,
+                    timeout=httpx.Timeout(settings.batch_timeout, connect=settings.upstream_connect_timeout),
+                )
+                if upstream.status_code >= 400:
+                    return Response(upstream.content, upstream.status_code,
+                                    media_type=upstream.headers.get("content-type"))
+                try:
+                    result = upstream.json()
+                    if not isinstance(result, dict) or not isinstance(result.get("text"), str):
+                        raise ValueError("Missing transcript")
+                except ValueError:
+                    return _reject("internal", "Invalid upstream transcription response", 502)
+                result["model"] = selected.model
+            else:
+                route = (settings.model_copy(update={"vllm_base_url": str(selected.binding.base_url).rstrip("/")})
+                         if selected else settings)
+                result = await transcribe_audio(
+                    route, pcm_path, model=selected.model if selected else model or settings.current_model(),
+                    language=language, prompt=prompt, timeout=settings.batch_timeout,
+                )
 
             duration = pcm_size / (settings.sample_rate * 2)
             if response_format == "text":
@@ -516,6 +620,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ) from exc
         except BatchTranscriptionError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
+        except httpx.TimeoutException:
+            return _reject("upstream_timeout", "Transcription engine timed out", 504)
+        except httpx.HTTPError:
+            return _reject("internal", "Transcription engine is unreachable", 502)
         finally:
             limiter.release()
             shutil.rmtree(tmpdir, ignore_errors=True)
@@ -597,19 +705,39 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not payload.get("input"):
             raise HTTPException(status_code=400, detail="Field 'input' is required")
 
-        caps = _engine_caps(request, "tts")
-        rejected = _check_voice(caps, payload.get("voice")) or _check_language(
-            caps, payload.get("language")
+        for field in ("engine", "model", "voice", "language"):
+            if payload.get(field) is not None and not isinstance(payload[field], str):
+                return _reject("unsupported_capability", f"Field {field!r} must be a string", 400)
+        client: httpx.AsyncClient = request.app.state.http_client
+        selected = await _resolve_engine(client, "tts", payload.get("engine"), payload.get("model"))
+        if isinstance(selected, JSONResponse):
+            return selected
+        caps = (selected.capabilities or {}) if selected else _engine_caps(request, "tts")
+        if selected and "synthesize" not in caps.get("tasks", []):
+            return _reject("unsupported_capability", "Selected engine does not support synthesis", 400)
+        body = dict(payload)
+        body.pop("engine", None)
+        if selected:
+            body["model"] = selected.model
+            if not body.get("language") and selected.binding.default_language:
+                body["language"] = selected.binding.default_language
+            if not body.get("voice") and caps.get("voices"):
+                body["voice"] = caps["voices"][0]
+        else:
+            body.setdefault("model", settings.current_tts_model())
+        rejected = _check_voice(caps, body.get("voice")) or _check_language(
+            caps, body.get("language")
         )
         if rejected is not None:
             return rejected
 
-        body = dict(payload)
-        body.setdefault("model", settings.current_tts_model())
-
-        client: httpx.AsyncClient = request.app.state.http_client
         url = settings.tts_http_url(settings.vllm_tts_path)
         headers = _upstream_headers(settings)
+        if selected:
+            binding = selected.binding
+            path = "/v1/audio/speech" if binding.runtime == "custom-harness" else settings.vllm_tts_path
+            url = str(binding.base_url).rstrip("/") + path
+            headers = upstream_headers(settings, binding)
         timeout = httpx.Timeout(
             settings.tts_timeout, connect=settings.upstream_connect_timeout
         )
@@ -635,10 +763,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     json=body,
                     timeout=timeout,
                 )
-            except httpx.HTTPError as exc:
-                raise HTTPException(
-                    status_code=502, detail=f"Timed out while talking to vLLM: {exc}"
-                ) from exc
+            except httpx.TimeoutException:
+                return _reject("upstream_timeout", "Synthesis engine timed out", 504)
+            except httpx.HTTPError:
+                return _reject("internal", "Synthesis engine is unreachable", 502)
 
             if upstream.status_code != 200:
                 # Relayed verbatim below, but also logged: the upstream JSON
@@ -666,10 +794,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         try:
             upstream = await client.send(upstream_request, stream=True)
-        except httpx.HTTPError as exc:
-            raise HTTPException(
-                status_code=502, detail=f"Timed out while talking to vLLM: {exc}"
-            ) from exc
+        except httpx.TimeoutException:
+            return _reject("upstream_timeout", "Synthesis engine timed out", 504)
+        except httpx.HTTPError:
+            return _reject("internal", "Synthesis engine is unreachable", 502)
 
         media_type = upstream.headers.get("content-type", "audio/wav")
         if upstream.status_code != 200:

@@ -9,8 +9,7 @@ The `agent` service (port 8103) runs **one Pipecat pipeline per browser
 connection**, orchestrating the local engines with a remote LLM:
 
 ```
-microphone → gateway STT (Voxtral engine) → OpenAI LLM
-    → gateway TTS (Qwen3-TTS engine) → speaker
+microphone → gateway batch STT → OpenAI LLM → gateway buffered TTS → speaker
 ```
 
 Only the LLM call leaves the box; STT and TTS stay on the LAN. This is the
@@ -35,8 +34,8 @@ links to, and the `agent.html` demo drives.
 ## Swappable modules
 
 Each stage is an independent service object, so modules can be replaced
-without touching the pipeline wiring (`agent/pipeline.py`,
-`agent/services.py`):
+without touching the pipeline wiring (`apps/agent/pipeline.py`,
+`apps/agent/services.py`):
 
 | Stage | Default | Swap it with |
 | --- | --- | --- |
@@ -46,10 +45,19 @@ without touching the pipeline wiring (`agent/pipeline.py`,
 | VAD | Silero ONNX analyzer | Any Pipecat VAD analyzer |
 | Transport | `RawPcmSerializer` over FastAPI WebSocket | Any Pipecat transport |
 
-The agent follows the engines: with `AGENT_STT_MODEL` / `AGENT_TTS_MODEL`
-empty (recommended), STT/TTS track whatever the admin dashboard last loaded —
-switching the engine model mid-day changes the agent's voices and
-languages with no restart. Set them to pin a model instead.
+The agent reads [`GET /engines`](./http-api#selecting-a-speech-engine) when
+listing session choices and when a call connects. The negotiated engine IDs
+and exact model IDs are sent on every speech request for that call. If a
+deployment changes during a call, it cannot silently fall back to a different
+model. With no selectors the agent uses the gateway's defaults; both must
+be ready and compatible with this profile.
+
+Set `AGENT_STT_MODEL` or `AGENT_TTS_MODEL` to restrict the choices for a role
+to a specific model. An explicit `STT_URL`/`TTS_URL` (Compose:
+`AGENT_STT_URL`/`AGENT_TTS_URL`) fixes that role to the operator's endpoint
+and disables engine, model, and language selection for it. Leave
+`AGENT_TTS_VOICE` blank to use the selected catalog's first voice, or
+configure a specific name; a call can override it with a compatible voice.
 
 ## Endpoints
 
@@ -58,17 +66,15 @@ languages with no restart. Set them to pin a model instead.
 | `GET` | `/health` | Liveness, gateway URL, whether the OpenAI key is set |
 | `GET` | `/ready` | 200 only when the gateway answers |
 | `GET` | `/events?session=<id>` | SSE: turns, partials, tokens, stage states |
-| `GET` | `/v1/voices` | Fixed voice catalog + uploaded clone voices |
-| `POST` | `/v1/voices` | Upload a clone sample (requires cloning enabled) |
+| `GET` | `/v1/speech-options` | Ready batch STT and synthesis bindings with applicable languages and voices |
+| `GET` | `/v1/voices` | Legacy lookup for the default TTS voice catalog |
 | `WS` | `/ws?session=<id>` | 16 kHz PCM16 in/out; closes 1011 without `OPENAI_API_KEY` |
 
-Try it: `./scripts/serve-demos.sh`, open
-`http://localhost:5173/agent.html`, press Talk. The agent demo has a voice dropdown (`AGENT_TTS_VOICES`, comma-separated)
-sent per connection as `/ws?voice=…`, so tabs do not interfere. Unknown names
-are rejected with code 1008 before any audio flows. With
-`AGENT_VOICE_CLONING=true` (cloning-capable engines only) the demo also
-offers recording a sample, uploaded to `POST /v1/voices` and selectable as
-`clone:<id>` (`GET /v1/voices` lists catalog + clones).
-`http://localhost:5173/agent.html`, press Talk. To hear the [spike
-voices](./spikes/voices) in a real conversation, load the corresponding
-engine model from the admin dashboard first — the agent follows it.
+Try it: `./scripts/serve-demos.sh`, open `http://localhost:5173/agent.html`,
+select the ready engines and press Talk. The WebSocket accepts `stt_engine`,
+`tts_engine`, optional model assertions (`stt_model`, `tts_model`), and
+optional `stt_language`, `tts_language`, and `voice`. Unavailable or invalid
+choices close the connection before audio is processed (1008; 1013 when
+the inventory itself cannot be reached). The agent does not offer live STT
+partials or cloning in this profile. `POST /v1/voices` rejects uploads until
+clone references can be resolved end to end.

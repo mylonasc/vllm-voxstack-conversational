@@ -10,9 +10,10 @@ from __future__ import annotations
 import json
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
-from pydantic import AliasChoices, Field, field_validator
+from pydantic import AliasChoices, BaseModel, Field, HttpUrl, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Canonical engine families and their default *host* ports. Mirrors
@@ -38,6 +39,31 @@ ENGINE_PORT_DEFAULTS: dict[str, int] = {
     "libra-tts": 8005,
     "cohere-transcribe": 8021,
 }
+
+# Resident vLLM slots in the unplanned base stack.
+RESIDENT_ENGINES: tuple[str, ...] = ("voxtral", "qwen3-tts")
+
+# Role/runtime for custom families (gateway image has no factory import).
+CUSTOM_ENGINE_ROLES: dict[str, str] = {
+    "faster-whisper": "stt",
+    "granite-turboctc": "stt",
+    "qwen3-asr": "stt",
+    "nemotron-streaming": "stt",
+    "cohere-transcribe": "stt",
+    "pocket-tts": "tts",
+    "libra-tts": "tts",
+}
+
+
+class EngineBinding(BaseModel):
+    """A configured speech slot; URLs stay on the gateway side of the API."""
+
+    id: str
+    role: Literal["stt", "tts"]
+    model: str | None = None
+    base_url: HttpUrl
+    runtime: Literal["custom-harness", "vllm", "vllm-omni"]
+    default_language: str | None = None
 
 
 class Settings(BaseSettings):
@@ -92,6 +118,19 @@ class Settings(BaseSettings):
     # {"pocket-tts": "http://pocket:8000"}). Unlisted families fall back to
     # http://127.0.0.1:<canonical host port> from ENGINE_PORT_DEFAULTS.
     engine_base_urls: dict[str, str] = Field(default_factory=dict)
+    # None preserves the unplanned resident workflow; a factory deployment
+    # names every selected slot explicitly, including single-role setups.
+    engine_bindings: list[EngineBinding] | None = None
+
+    @field_validator("engine_bindings")
+    @classmethod
+    def _unique_bindings(cls, value: list[EngineBinding] | None) -> list[EngineBinding] | None:
+        if value is not None:
+            if len({item.id for item in value}) != len(value):
+                raise ValueError("ENGINE_BINDINGS IDs must be unique")
+            if any(not item.model or not item.model.strip() for item in value):
+                raise ValueError("ENGINE_BINDINGS entries must identify the configured model")
+        return value
 
     # Read timeout for proxied engine requests (interactive ceiling; bulk
     # transfers should go direct to the engine instead).

@@ -91,11 +91,12 @@ def test_start_cuda_gpu_family_adds_gpus() -> None:
     mgr_cpu.start("nemotron-streaming", device="cpu")
     assert "--gpus" not in runner_cpu.cmds[0]
 
-    # ... and neither must a cpu-class family even with device="cuda".
+    # ... and an unsupported CUDA request must not invoke Docker at all.
     runner_fw = FakeRunner(lambda argv: _ok("cid\n"))
     mgr_fw = DockerServiceManager(runner=runner_fw, http_get=lambda url: (200, b"ok"))
-    mgr_fw.start("faster-whisper", device="cuda")
-    assert "--gpus" not in runner_fw.cmds[0]
+    failed = mgr_fw.start("faster-whisper", device="cuda")
+    assert not failed["started"] and "use cpu" in failed["error"]
+    assert runner_fw.cmds == []
 
 
 def test_start_passes_extra_env() -> None:
@@ -107,6 +108,19 @@ def test_start_passes_extra_env() -> None:
     assert out["started"] is True
     cmd = runner.cmds[0]
     assert "WHISPER_MODEL_SIZE=small" in cmd
+
+
+def test_wait_ready_requires_the_selected_variant() -> None:
+    model_id = "Qwen/Qwen3-ASR-0.6B-hf"
+    body = b'{"data":[{"id":"Qwen/Qwen3-ASR-1.7B-hf"}]}'
+
+    def http_get(url: str) -> tuple[int, bytes]:
+        return 200, body if url.endswith("/v1/models") else b"{}"
+
+    mgr = DockerServiceManager(http_get=http_get)
+    assert not mgr.wait_ready("qwen3-asr", timeout=0, model_id=model_id)
+    body = b'{"data":[{"id":"Qwen/Qwen3-ASR-0.6B-hf"}]}'
+    assert mgr.wait_ready("qwen3-asr", timeout=0, model_id=model_id)
 
 
 def test_start_failure_returns_error_dict() -> None:

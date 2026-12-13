@@ -8,7 +8,7 @@
 <p align="center">
   <a href="https://github.com/mylonasc/vllm-voxstack-conversational/actions/workflows/ci.yml"><img src="https://github.com/mylonasc/vllm-voxstack-conversational/actions/workflows/ci.yml/badge.svg" alt="CI"/></a>
   <a href="docs/coverage.svg"><img src="docs/coverage.svg" alt="coverage: 86%"/></a>
-  <a href="docs/typing.svg"><img src="docs/typing.svg" alt="typing: 97%"/></a>
+  <a href="docs/typing.svg"><img src="docs/typing.svg" alt="typing: 96%"/></a>
 </p>
 
 <p align="center">
@@ -184,7 +184,7 @@ deployments.
 ## Admin dashboard and model switching
 
 vLLM serves exactly one model per process, so the vLLM image runs a
-stdlib-only supervisor (`supervisor/supervisor.py`) as its entrypoint: it
+stdlib-only supervisor (`apps/supervisor/vllm_supervisor.py`) as its entrypoint: it
 owns `vllm serve` and exposes a control API on internal port `8001`. The
 `admin` container (`:8101`) drives load/unload/restart through it, per
 engine, without recreating containers. A switch is disruptive (cold start,
@@ -302,27 +302,29 @@ needed.
 uv venv .venv
 uv pip install --python .venv/bin/python -r requirements-dev.txt
 .venv/bin/python -m pytest
-.venv/bin/ruff check app admin agent supervisor factory tests examples/python scripts
-.venv/bin/python -m compileall -q app admin agent supervisor factory tests examples/python scripts
+.venv/bin/ruff check app apps factory tests examples/python scripts
+.venv/bin/python -m compileall -q app apps factory tests examples/python scripts
 ```
 
-Coverage (`app`, `admin`, `supervisor`, `factory`) is measured with
-`pytest-cov`, also run in CI (`.github/workflows/ci.yml`). The badge in
-`docs/coverage.svg` is generated from a real run — refresh it with:
+The lightweight coverage badge measures `app`, `apps.admin`, `apps.supervisor`,
+and `factory`. To reproduce that measurement:
 
 ```bash
-.venv/bin/python -m pytest --cov=app --cov=admin --cov=supervisor --cov-report=term -q
+.venv/bin/python -m pytest --cov=app --cov=apps.admin --cov=apps.supervisor --cov=factory --cov-report=term -q
 ```
 
 Typing (`docs/typing.svg`) is the share of annotated parameters and return
-annotations over the same packages, counted with stdlib `ast` (no type
+annotations across `app`, `apps`, and `factory`, counted with stdlib `ast` (no type
 checker required). Both badges refresh together via
 `scripts/update_badges.sh` — run it before pushing a PR that changes tests
 or annotations.
 
-The Pipecat agent tests need `pipecat-ai` (installed in the agent image, not
-the gateway venv): they skip here and run with the agent image's interpreter
-(`tests/test_agent.py`, `tests/test_observe.py`, currently 16 passing).
+CI also installs `deploy/requirements-agent.txt` to run the CPU-only Pipecat
+tests. Its coverage check includes the agent and requires 85% across `app`,
+`apps`, and `factory`. The 85% bar is enforced by `--cov-fail-under=85` in
+the test job. See the [CI test
+setup](https://mylonasc.github.io/vllm-voxstack-conversational/operations#cpu-only-ci-tests)
+to reproduce it locally.
 
 The WAV conversion test is skipped automatically when `ffmpeg` is unavailable.
 The admin and supervisor tests use a fake supervisor/vLLM and need no GPU. The
@@ -366,10 +368,10 @@ Full guide, organized by symptom, on the docs site:
 
 ```text
 app/         FastAPI gateway (STT/TTS/realtime/batch, OpenAI-compatible)
-admin/       dashboard service (status, catalog, load/unload/restart)
-agent/       Pipecat voice-agent service (port 8103)
+apps/admin/  dashboard service (status, catalog, load/unload/restart)
+apps/agent/  Pipecat voice-agent service (port 8103)
 factory/     model selection + service orchestration (stdlib-only)
-supervisor/  stdlib-only vLLM process supervisor (in-container entrypoint)
+apps/supervisor/  stdlib-only vLLM process supervisor (in-container entrypoint)
 engines/     custom engine images + shared harness (ports in engines/ports.py)
 tests/       fake-vLLM / fake-supervisor integration tests
 examples/    browser demos + python clients
@@ -378,4 +380,3 @@ deploy/      compose stack, Dockerfiles, requirements, .env.example
 spikes/      time-boxed experiments (never imported by serving code)
 docs/        architecture SVGs (single-sourced to the docs site), contracts
 ```
-

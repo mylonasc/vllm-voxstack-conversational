@@ -6,7 +6,7 @@ services:
       args:
         VLLM_BASE_IMAGE: ${VLLM_BASE_IMAGE:-vllm/vllm-omni:v0.34.0}
     image: voxstack-vllm:local
-    # No `command:` here: the image entrypoint is supervisor/supervisor.py,
+    # No `command:` here: the image entrypoint is apps/supervisor/vllm_supervisor.py,
     # which starts `vllm serve` itself.  Model and flags come from the
     # environment below so the admin UI can restart vLLM with new arguments.
     environment:
@@ -17,7 +17,7 @@ services:
       TORCH_HOME: /cache/torch
       XDG_CACHE_HOME: /cache/xdg
       VLLM_DISABLE_COMPILE_CACHE: "1"
-      # Supervisor / vLLM defaults (read by supervisor/supervisor.py).
+      # Supervisor / vLLM defaults (read by apps/supervisor/vllm_supervisor.py).
       # MODEL selects which model the container serves; MODEL_FAMILY is
       # auto|voxtral|qwen3-tts (auto infers it from the model id).
       # VOXTRAL_MODEL is still honoured as a legacy alias for MODEL.
@@ -207,6 +207,8 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       # When set, every /api/* call needs this key (X-Admin-Key or Bearer).
       ADMIN_API_KEY: ${ADMIN_API_KEY:-}
+      GATEWAY_INVENTORY_URL: http://api:8100
+      GATEWAY_INVENTORY_API_KEY: ${SERVICE_API_KEY:-}
       # Supervisor control planes, reachable only on the Compose network.
       SUPERVISOR_URL: http://vllm:8001
       SUPERVISOR_TTS_URL: ${SUPERVISOR_TTS_URL:-http://vllm-tts:8001}
@@ -251,13 +253,17 @@ services:
       STT_MODEL: ${AGENT_STT_MODEL:-}
       STT_LANGUAGE: ${AGENT_STT_LANGUAGE:-}
       STT_TIMEOUT: ${AGENT_STT_TIMEOUT:-120}
+      # Optional operator-fixed endpoints. Leave empty for factory bindings
+      # and per-session selection through the canonical gateway routes.
+      STT_URL: ${AGENT_STT_URL:-}
+      TTS_URL: ${AGENT_TTS_URL:-}
       TTS_MODEL: ${AGENT_TTS_MODEL:-}
-      TTS_VOICE: ${AGENT_TTS_VOICE:-ryan}
+      TTS_VOICE: ${AGENT_TTS_VOICE:-}
       # Comma-separated catalog shown in the agent UI dropdown. Names must be
       # voices the TTS engine actually serves (verified against
       # Qwen3-TTS-12Hz-0.6B-CustomVoice; unknown names fail with a 400).
       TTS_VOICES: ${AGENT_TTS_VOICES:-ryan,vivian,aiden,serena,dylan,eric,sohee}
-      # Set to true only for cloning-capable engines (shows the record/upload UI).
+      # Reserved until uploaded references can be resolved by the selected engine.
       VOICE_CLONING: ${AGENT_VOICE_CLONING:-}
       TTS_LANGUAGE: ${AGENT_TTS_LANGUAGE:-}
       TTS_TIMEOUT: ${AGENT_TTS_TIMEOUT:-120}

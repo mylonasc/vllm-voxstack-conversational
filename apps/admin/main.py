@@ -2,7 +2,7 @@
 
 Run with::
 
-    uvicorn admin.main:app --host 0.0.0.0 --port 8101
+    uvicorn apps.admin.main:app --host 0.0.0.0 --port 8101
 
 Public surface:
 
@@ -22,6 +22,7 @@ configured.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import secrets
 import time
@@ -35,6 +36,15 @@ import httpx
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+
+from factory.admin_bridge import (
+    InvalidAdminModel,
+    admin_load_to_actions,
+    admin_load_to_selection,
+    admin_slot,
+    is_tts_engine,
+    supervisor_load_payload,
+)
 
 from . import __version__
 from .catalog import catalog
@@ -69,7 +79,7 @@ def _detail(response: httpx.Response) -> str:
 
 
 def _unreachable_detail(
-    current: AdminSettings, engine: str | None, supervisor_url: str, exc: Exception
+    engine: object, supervisor_url: str, exc: Exception
 ) -> str:
     """Explain a dead engine supervisor in operator terms.
 
@@ -80,16 +90,12 @@ def _unreachable_detail(
     """
 
     service = urlparse(supervisor_url).hostname or "supervisor"
-    label = "TTS" if _is_tts_engine(engine) else "STT"
+    label = "TTS" if is_tts_engine(engine) else "STT"
     return (
         f"{label} engine supervisor unreachable at {supervisor_url} ({exc}) — "
         f"is the {service} service running? "
         f"Start it with `docker compose up -d {service}`."
     )
-
-
-def _is_tts_engine(engine: str | None) -> bool:
-    return (engine or "").strip().lower() in {"tts", "qwen3-tts", "qwen"}
 
 
 def public_links(settings: AdminSettings) -> dict[str, str]:
@@ -129,6 +135,29 @@ async def _get(
         return await client.get(url, headers=headers, timeout=timeout), None
     except httpx.HTTPError as exc:
         return None, f"{type(exc).__name__}: {exc}"
+
+
+async def _gateway_inventory(client: httpx.AsyncClient, settings: AdminSettings) -> dict[str, Any]:
+    url = settings.gateway_inventory_url
+    result: dict[str, Any] = {"configured": bool(url), "reachable": False, "engines": []}
+    if not url:
+        return result
+    key = settings.gateway_inventory_api_key
+    response, _ = await _get(
+        client, url + "/engines", headers={"Authorization": f"Bearer {key}"} if key else {},
+        timeout=settings.request_timeout,
+    )
+    if response is None:
+        return {**result, "error": "Gateway inventory is unreachable."}
+    if response.status_code != 200:
+        return {**result, "error": f"Gateway inventory returned HTTP {response.status_code}."}
+    payload = _json_or_none(response)
+    if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+        return {**result, "error": "Gateway returned an invalid inventory."}
+    fields = ("id", "role", "runtime", "status", "status_detail", "model", "configured_model", "default")
+    return {**result, "reachable": True, "managed": payload.get("managed") is True,
+            "engines": [{key: row[key] for key in fields if key in row}
+                        for row in payload["data"] if isinstance(row, dict)]}
 
 
 def create_app(settings: AdminSettings | None = None) -> FastAPI:
@@ -217,23 +246,13 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
         supervisor_url: str,
         vllm_url: str,
     ) -> tuple[dict[str, Any], dict[str, Any], str | None]:
-        supervisor_response, supervisor_error = await _get(
-            client,
-            f"{supervisor_url}/status",
-            headers=current.supervisor_headers,
-            timeout=current.request_timeout,
-        )
-        models_response, models_error = await _get(
-            client,
-            f"{vllm_url}/v1/models",
-            headers=current.vllm_headers,
-            timeout=current.request_timeout,
-        )
-        metrics_response, metrics_error = await _get(
-            client,
-            f"{vllm_url}/metrics",
-            headers=current.vllm_headers,
-            timeout=current.request_timeout,
+        (supervisor_response, supervisor_error), (models_response, models_error), (
+            metrics_response, metrics_error,
+        ) = await asyncio.gather(
+            _get(client, f"{supervisor_url}/status", headers=current.supervisor_headers,
+                 timeout=current.request_timeout),
+            _get(client, f"{vllm_url}/v1/models", headers=current.vllm_headers, timeout=current.request_timeout),
+            _get(client, f"{vllm_url}/metrics", headers=current.vllm_headers, timeout=current.request_timeout),
         )
 
         supervisor: dict[str, Any]
@@ -291,8 +310,17 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
         current: AdminSettings = request.app.state.settings
         client: httpx.AsyncClient = request.app.state.http_client
 
-        supervisor, vllm, active_model = await _collect_engine(
-            client, current, current.supervisor_url, current.vllm_url
+        async def tts_status() -> tuple[dict[str, Any], dict[str, Any], str | None]:
+            if not _tts_configured(current):
+                return {"configured": False}, {"configured": False}, None
+            return await _collect_engine(
+                client, current, current.supervisor_tts_url or current.supervisor_url,
+                current.vllm_tts_url or current.vllm_url,
+            )
+
+        (supervisor, vllm, active_model), (supervisor_tts, vllm_tts, active_model_tts), gateway = await asyncio.gather(
+            _collect_engine(client, current, current.supervisor_url, current.vllm_url),
+            tts_status(), _gateway_inventory(client, current),
         )
 
         body: dict[str, Any] = {
@@ -305,22 +333,11 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
             "vllm": vllm,
             "active_model": active_model,
             "tts_configured": _tts_configured(current),
-            "supervisor_tts": {"configured": False},
-            "vllm_tts": {"configured": False},
-            "active_model_tts": None,
+            "supervisor_tts": supervisor_tts,
+            "vllm_tts": vllm_tts,
+            "active_model_tts": active_model_tts,
+            "gateway": gateway,
         }
-
-        if _tts_configured(current):
-            supervisor_tts, vllm_tts, active_model_tts = await _collect_engine(
-                client,
-                current,
-                current.supervisor_tts_url or current.supervisor_url,
-                current.vllm_tts_url or current.vllm_url,
-            )
-            body["supervisor_tts"] = supervisor_tts
-            body["vllm_tts"] = vllm_tts
-            body["active_model_tts"] = active_model_tts
-
         return body
 
     # ------------------------------------------------------------------
@@ -365,14 +382,19 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
     # ------------------------------------------------------------------
     # Control
     # ------------------------------------------------------------------
-    def _supervisor_url_for(current: AdminSettings, engine: str | None) -> str:
+    def _supervisor_url_for(current: AdminSettings, engine: object) -> str:
         """Resolve which supervisor a control/logs call targets.
 
-        ``engine="tts"`` selects the dedicated TTS engine; anything else (or an
-        empty value) selects the default STT engine.
+        ``engine="tts"`` (or ``qwen``/``qwen3-tts``) selects the dedicated
+        TTS engine; empty/``stt``/``voxtral`` selects STT. Unknown values
+        raise 400 instead of silently defaulting to STT.
         """
 
-        if _is_tts_engine(engine):
+        try:
+            slot = admin_slot(engine)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if slot == "tts":
             if not current.supervisor_tts_url:
                 raise HTTPException(
                     status_code=400, detail="no TTS engine configured"
@@ -399,7 +421,7 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
         except httpx.HTTPError as exc:
             raise HTTPException(
                 status_code=502,
-                detail=_unreachable_detail(current, engine, supervisor_url, exc),
+                detail=_unreachable_detail(engine, supervisor_url, exc),
             ) from exc
 
         body = _json_or_none(response)
@@ -417,24 +439,22 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
         request: Request,
         payload: dict[str, Any],
     ) -> JSONResponse:
-        # The payload may carry "engine": "tts" to target the TTS engine; it
-        # is stripped before forwarding to the supervisor.
-        return await _forward_control(request, "/load", dict(payload))
+        try:
+            selection = admin_load_to_selection(payload)
+            body = supervisor_load_payload(payload, selection)
+        except InvalidAdminModel as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        body["engine"] = payload.get("engine")
+        return await _forward_control(request, "/load", body)
 
     @app.post("/api/models/plan", dependencies=[Depends(require_admin)])
     async def plan_model(
         request: Request,
         payload: dict[str, Any] | None = None,
     ) -> JSONResponse:
-        # Dry-run preview: translate the load payload through the factory
-        # bridge without touching any supervisor. Additive only; the
-        # load/unload/restart forwarding path above is unchanged.
-        try:
-            from factory.admin_bridge import admin_load_to_actions
-        except ImportError as exc:
-            raise HTTPException(
-                status_code=501, detail="factory not installed"
-            ) from exc
+        # Dry-run preview: translate and validate without contacting a supervisor.
         try:
             result = admin_load_to_actions(dict(payload or {}))
         except ValueError as exc:

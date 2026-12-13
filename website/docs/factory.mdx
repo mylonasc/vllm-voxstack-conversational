@@ -8,7 +8,7 @@ sidebar_position: 4
 The base Compose stack serves one fixed pair (Voxtral STT + Qwen3-TTS). The
 `factory/` module selects any STT/TTS/LLM combination, validates it, and emits
 the setup to run it — including the 7 custom harness engines, which run one
-container each and are reachable through the gateway `/engines/*` proxy.
+container each and are reachable through the gateway's canonical speech routes.
 
 Flow: `factory list|ports|plan` (inspect, dry-run) → `factory up`
 (`compose.factory.yaml`) → `docker compose up` → probe → stop.
@@ -41,6 +41,9 @@ docker tag voxstack-<family>:local engines/<family>
 # then: curl http://127.0.0.1:<port>/ready  until {"status":"ready"}
 ```
 
+For Cohere, use `voxstack-cohere-transcribe:local` as the run image and
+probe `/v1/models` instead of `/ready`.
+
 Per-engine environment, ports and probes:
 
 | Family | Port | Device env (CPU run) | Probe |
@@ -59,8 +62,8 @@ Notes:
   libra, an explicit `language`. Images that skip this fail `/ready`
   permanently — enforced by `tests/test_engine_dockerfiles.py` and the
   harness contract.
-- The Cohere adapter posts raw PCM but that server requires WAV — probe it
-  with a real WAV file until the adapter gains WAV framing.
+- Cohere requires a WAV upload; the canonical gateway batch route sends WAV
+  to custom STT engines, including Cohere.
 - Nemotron CPU output can truncate short clips; verify before trusting it.
 
 ## Compose override workflow
@@ -70,12 +73,71 @@ files:
 
 ```bash
 PYTHONPATH=. python -m factory up --stt <id> --tts <id> --out compose.factory.yaml
-docker compose -f deploy/compose.yaml -f compose.factory.yaml up -d <service>
+docker compose -f deploy/compose.yaml -f compose.factory.yaml up -d --build
 ```
 
 The override pins vLLM `MODEL`/`MODEL_FAMILY` env and adds custom services
-(image, ports, shared cache volume, GPU reservations). The admin dashboard
-previews the same plan without applying it at `POST /api/models/plan`.
+(image, ports, shared cache volume, GPU reservations). Device selection
+(`--stt-device/--tts-device`) maps to engine env (`QWEN_ASR_DEVICE/DTYPE`,
+`GRANITE_DEVICE/DTYPE`, `LIBRA_BACKEND`, `WHISPER_*`, `NEMOTRON_DEVICE`)
+plus the selected model id (`QWEN_ASR_MODEL_ID`) so CPU runs never inherit
+CUDA defaults. The override wires the gateway via `ENGINE_BINDINGS`: each
+binding holds the selected model, role, runtime and Compose DNS URL (for
+example `http://qwen3-asr:8012`). It disables restore-last for selected
+residents so restarting the stack doesn't silently replace the pinned model.
+Use [`GET /engines`](./http-api#selecting-a-speech-engine) for live inventory,
+not the catalog or the diagnostic proxy. The generated custom
+services have build recipes, and unselected resident services are disabled
+by default via the `factory-unselected` profile. Do not enable that profile
+when starting a factory-selected stack. The override uses `!override`
+(Docker Compose 2.24.4 or later) to prevent dependencies from bringing back
+unselected services. This controls what starts, not what is already running;
+stop the previous stack before switching to a selection that needs the GPU.
+The admin dashboard's **Preview plan** action shows the selected custom model's
+factory actions and commands for a single-role Compose deployment. It never
+executes those commands or switches the active project. Use an unused project
+name, check port/GPU conflicts before starting it, and use the CLI workflow
+above to select both STT and TTS.
+
+The default device, `auto`, chooses CUDA for the vLLM residents and Cohere,
+and CPU for the other custom engines. Explicit unsupported requests fail
+validation: the residents and Cohere cannot run on CPU, and the shipped
+faster-whisper and Pocket recipes are CPU-only. The other custom engines
+accept both CPU and CUDA. The standalone Docker runner uses the same device,
+model and readiness settings as Compose. For a variant such as Qwen3-ASR
+0.6B, pass its catalog `model_id` to the runner; the live matrix does this
+and verifies the served model before probing.
+
+## Switch an owned CPU project
+
+The local Linux CLI starts only the gateway and the selected CPU custom engines.
+Use an unused Compose project name. The command previews the selection unless
+you pass `--apply`; it does not adopt existing manually managed containers.
+
+```bash
+python -m factory.switch --project speech-lab --api-port 8110 \
+  --stt Qwen/Qwen3-ASR-1.7B-hf --tts Ekam/Libra-TTS
+python -m factory.switch --project speech-lab --api-port 8110 \
+  --stt Qwen/Qwen3-ASR-1.7B-hf --tts Ekam/Libra-TTS --apply
+# Switch the same owned project to TTS only:
+python -m factory.switch --project speech-lab --api-port 8110 \
+  --tts Ekam/Libra-TTS --apply
+```
+
+The switch checks project ownership and the local gateway port, builds before
+stopping old containers, then verifies gateway readiness and exact reported
+models. It stops only inspected containers bearing the project and owner labels.
+Expect a brief outage. If the switch fails after the stop, inspect the candidate
+Compose logs and rerun `--apply` with the previous model IDs and port from
+`~/.local/state/voxstack/switch/<project>/last-good.json`. Recovery is manual;
+there is no automatic rollback. Keep the state directory and do not manage the
+same project concurrently through another tool.
+
+The gateway is exposed on loopback only (`--api-port 0` allocates a free port).
+Custom engine ports are not published. Shell environment is used instead of
+loading an ambient `.env`. To reuse an existing named weight cache, set
+`VOXSTACK_HF_CACHE` to that volume; the switch treats explicitly named volumes
+as external. GPU, admin, and agent lifecycle are not supported by this command.
 
 ## One GPU: run engines sequentially
 
@@ -103,7 +165,8 @@ diagnosis and the recovery ladder live in
 | --- | --- | --- |
 | `VOXSTACK_PORT_<FAMILY>` | unset (canonical `engines/ports.py`) | Remap one engine's host port, e.g. `VOXSTACK_PORT_GRANITE_TURBOCTC=8022` (host 8007 was taken on the reference box). Container ports never change |
 | `VOXSTACK_HF_CACHE` | `voxstack-hf-cache` | Shared Hugging Face weight cache for custom engines: a docker volume name or a host bind path, so re-runs never re-download |
-| `ENGINE_BASE_URLS` | unset (canonical localhost ports) | Gateway per-family override, e.g. `'{"granite-turboctc": "http://127.0.0.1:8022"}'` — required when an engine's host port is remapped |
+| `ENGINE_BINDINGS` | unset (legacy resident stack) | Factory-generated JSON list of exact speech bindings. The first binding for each role is the default. |
+| `ENGINE_BASE_URLS` | unset (canonical localhost ports) | Per-family diagnostic proxy targets. Without `ENGINE_BINDINGS`, explicitly mapped engines also appear in inventory for requests using `engine`. |
 | `HF_TOKEN` | unset (also read from `~/.cache/huggingface/stored_tokens`) | Gated weights (cohere-transcribe, pocket-tts) + higher rate limits |
 
 Inspect the effective result with `python -m factory ports`.

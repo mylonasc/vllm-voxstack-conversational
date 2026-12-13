@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import factory
 from factory import active as factory_active
 from factory.cli import main
@@ -53,7 +55,13 @@ def test_list_returns_zero_and_contains_voxtral(capsys) -> None:
     assert main(["list", "--role", "stt"]) == 0
     out = capsys.readouterr().out
     assert VOXTRAL_ID in out
-    assert " | stt | " in out
+    lines = out.splitlines()
+    assert lines[0].startswith("MODEL")
+    assert "ROLE" in lines[0] and "LICENSE" in lines[0]
+    # Columns align: every separator sits at the same offset.
+    positions = [[m.start() for m in re.finditer(r" \| ", line)] for line in lines]
+    assert positions and all(p == positions[0] for p in positions)
+    assert any(line.startswith(VOXTRAL_ID) and "stt" in line for line in lines[1:])
 
 
 def test_list_compatible_only(capsys) -> None:
@@ -103,6 +111,34 @@ def test_services_list(capsys) -> None:
     out = capsys.readouterr().out
     assert "voxtral" in out
     assert "faster-whisper" in out
+    lines = out.splitlines()
+    assert lines[0].startswith("FAMILY")
+    positions = [[m.start() for m in re.finditer(r" \| ", line)] for line in lines]
+    assert positions and all(p == positions[0] for p in positions)
+
+
+def test_truncate_heuristics() -> None:
+    from factory.cli import _truncate
+
+    assert _truncate("short", 10) == "short"
+    assert _truncate("exact", 5) == "exact"
+    # End truncation keeps the head (prose reads left to right).
+    assert _truncate("abcdef", 5) == "abcd…"
+    # Middle truncation keeps org and variant suffix.
+    assert _truncate(
+        "ghecko78/Voxtral-Mini-4B-Realtime-2602-FP8-Dynamic", 44, side="middle"
+    ) == ("ghecko78/Voxtral-Mini-…time-2602-FP8-Dynamic")
+    assert _truncate("ab", 1) == "a"
+    assert _truncate("", 10) == ""
+
+
+def test_ports_remap_marks_row_and_legend(capsys, monkeypatch) -> None:
+    monkeypatch.setenv("VOXSTACK_PORT_FASTER_WHISPER", "8029")
+    assert main(["ports", "--family", "faster-whisper"]) == 0
+    out = capsys.readouterr().out
+    assert "8029*" in out
+    assert "8019" in out  # container port never changes
+    assert out.splitlines()[-1].startswith("* host port remapped")
 
 
 def test_services_status(capsys) -> None:
@@ -258,7 +294,8 @@ def test_ports_all_families(capsys) -> None:
     assert main(["ports"]) == 0
     out = capsys.readouterr().out
     assert "faster-whisper" in out
-    assert "host=" in out
+    assert out.splitlines()[0].startswith("FAMILY")
+    assert "HOST" in out.splitlines()[0]
 
 
 def test_up_blank_ids_mean_empty_selection(tmp_path, capsys) -> None:

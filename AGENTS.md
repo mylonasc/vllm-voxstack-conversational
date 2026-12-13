@@ -2,7 +2,7 @@
 
 ## Repo basics
 
-- Python gateway (`app/`), voice agent (`agent/`), admin UI (`admin/`), engine
+- Python gateway (`app/`), voice agent (`apps/agent/`), admin UI (`apps/admin/`), engine
   spikes (`spikes/NNN-*/`), deployment (`deploy/`), docs site (`website/`).
 - Engine edge contracts: `docs/EPIC_INTERFACE_UNIFICATION.md` (source of truth).
 - Adapter code: `app/adapters/` (`base.py` shared types, `stt.py`, `tts.py`,

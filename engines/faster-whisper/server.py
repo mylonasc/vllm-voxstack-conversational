@@ -89,6 +89,8 @@ def main(argv: list[str] | None = None) -> int:
                           response_format="json", extras={})
 
     record = json.loads((Path(__file__).parent / "capability.json").read_text())
+    if args.model_size == "base":
+        record["provenance"]["model"] = "Systran/faster-whisper-base"
     harness = EngineHarness(
         record=record,
         warm_fn=warm,
