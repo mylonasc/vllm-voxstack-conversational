@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="https://github.com/mylonasc/vllm-voxstack-conversational/actions/workflows/ci.yml"><img src="https://github.com/mylonasc/vllm-voxstack-conversational/actions/workflows/ci.yml/badge.svg" alt="CI"/></a>
-  <a href="docs/coverage.svg"><img src="docs/coverage.svg" alt="coverage: 86%"/></a>
+  <a href="docs/coverage.svg"><img src="docs/coverage.svg" alt="coverage: 80%"/></a>
   <a href="docs/typing.svg"><img src="docs/typing.svg" alt="typing: 96%"/></a>
 </p>
 
@@ -285,6 +285,7 @@ PYTHONPATH=. python -m factory list --role stt   # inspect the 17-model catalog
 PYTHONPATH=. python -m factory plan --stt <id> --tts <id>   # validate (dry-run)
 PYTHONPATH=. python -m factory up --stt <id> --tts <id> --out compose.factory.yaml
 docker compose -f deploy/compose.yaml -f compose.factory.yaml up -d <service>
+PYTHONPATH=. python -m factory tui   # interactive console: monitor + control
 ```
 
 Run custom engines **strictly sequentially** on a single GPU (the vLLM

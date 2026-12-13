@@ -1,0 +1,443 @@
+"""TUI state store: snapshots + actions, no curses (unit-testable).
+
+:class:`Store` glues the existing control planes together for the TUI:
+
+* custom-harness engines via the ``ServiceManager`` protocol
+  (``DockerServiceManager`` live, ``FakeServiceManager`` in tests),
+* compose-stack services (``vllm``, ``vllm-tts``, ``api``, ``admin``,
+  ``agent``) via :class:`ComposeClient`,
+* model selection via the factory catalog / ``DesiredState`` file /
+  ``controller.validate`` + ``compose.build_override``.
+
+Every method never raises: docker/HTTP failures surface as result dicts
+or ``"unknown"`` fields, and human-readable notes land in
+:attr:`Store.messages` for the status bar.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import time
+import urllib.request
+from collections import deque
+from dataclasses import dataclass
+from pathlib import Path
+
+from .. import compose as _compose
+from .. import controller as _controller
+from ..active import DEFAULT_LLM_MODEL, DEFAULT_STT_ID, DEFAULT_TTS_ID
+from ..catalog import get_model, list_models
+from ..services.descriptor import list_services
+from ..services.manager import FakeServiceManager
+from ..services.state import DesiredState, load_state, save_state
+from .compose_client import ComposeClient
+
+_HTTP_TIMEOUT = 1.5
+
+
+@dataclass
+class EngineRow:
+    family: str
+    image: str
+    port: int | None
+    running: bool
+    health: str
+    ready: bool | None
+    model: str | None
+    pending_device: str = "auto"
+    pending_model: str | None = None
+
+
+@dataclass
+class GpuInfo:
+    available: bool
+    text: str
+
+
+@dataclass
+class SelectionView:
+    stt_id: str | None
+    tts_id: str | None
+    llm_model: str
+    stt_device: str
+    tts_device: str
+
+
+def _default_http_get(url: str) -> tuple[int, bytes]:
+    try:
+        with urllib.request.urlopen(url, timeout=_HTTP_TIMEOUT) as resp:
+            return int(resp.status), bytes(resp.read())
+    except Exception:
+        return 0, b""
+
+
+def _active_model(models_url: str | None, http_get) -> tuple[bool | None, str | None]:
+    """Return ``(ready, model_id)`` from a harness ``/v1/models`` probe."""
+    if not models_url:
+        return None, None
+    try:
+        code, body = http_get(models_url)
+    except Exception:
+        return None, None
+    if code != 200:
+        return (False if code else None), None
+    try:
+        import json as _json
+
+        payload = _json.loads(body)
+    except (ValueError, UnicodeError):
+        return True, None
+    model: str | None = None
+    try:
+        entries = payload.get("data") if isinstance(payload, dict) else None
+        first = entries[0] if entries else None
+        if isinstance(first, dict):
+            caps = first.get("capabilities")
+            prov = caps.get("provenance") if isinstance(caps, dict) else None
+            reported = prov.get("model") if isinstance(prov, dict) else None
+            model = reported or first.get("id")
+    except Exception:
+        model = None
+    return True, model
+
+
+def gpu_summary(runner=None) -> GpuInfo:
+    """One-line ``nvidia-smi`` VRAM summary; ``available=False`` when absent."""
+    cmd = [
+        "nvidia-smi", "--query-gpu=memory.used,memory.total",
+        "--format=csv,noheader,nounits",
+    ]
+    try:
+        if runner is None:
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+            if result.returncode != 0:
+                return GpuInfo(False, "GPU: n/a")
+            out = result.stdout
+        else:
+            out = str(runner(cmd))
+    except Exception:
+        return GpuInfo(False, "GPU: n/a")
+    try:
+        used, total = (part.strip() for part in str(out).split(","))
+        return GpuInfo(True, f"GPU {round(int(used) / 1024)}G/{round(int(total) / 1024)}G")
+    except Exception:
+        return GpuInfo(False, "GPU: n/a")
+
+
+class Store:
+    """Mutable TUI state; call :meth:`refresh` from a background thread."""
+
+    def __init__(
+        self,
+        manager=None,
+        compose: ComposeClient | None = None,
+        state_path: str | Path | None = None,
+        http_get=None,
+    ) -> None:
+        self.manager = manager if manager is not None else FakeServiceManager()
+        self.compose = compose if compose is not None else ComposeClient()
+        default_state = Path.home() / ".config" / "voxstack" / "desired.json"
+        self.state_path = Path(state_path) if state_path else default_state
+        self._http_get = http_get if http_get is not None else _default_http_get
+        self.engines: list[EngineRow] = []
+        self.stack = []  # list[StackService]; untyped to keep the import light
+        self.gpu = GpuInfo(False, "GPU: n/a")
+        self.selection = SelectionView(
+            stt_id=DEFAULT_STT_ID,
+            tts_id=DEFAULT_TTS_ID,
+            llm_model=DEFAULT_LLM_MODEL,
+            stt_device="auto",
+            tts_device="auto",
+        )
+        self.messages: deque[str] = deque(maxlen=20)
+        self.refreshed_at: float = 0.0
+        self.load_selection()
+
+    # -- messaging ------------------------------------------------------
+    def note(self, message: str) -> None:
+        self.messages.append(f"{time.strftime('%H:%M:%S')} {message}")
+
+    @property
+    def last_message(self) -> str:
+        return self.messages[-1] if self.messages else ""
+
+    # -- snapshots ------------------------------------------------------
+    def refresh(self) -> None:
+        """Rebuild engine/stack/GPU snapshots; never raises."""
+        try:
+            self.engines = self._engine_rows()
+        except Exception as exc:  # pragma: no cover - defensive
+            self.note(f"engine refresh failed: {exc}")
+        try:
+            self.stack = self.compose.list_stack()
+        except Exception as exc:  # pragma: no cover - defensive
+            self.note(f"stack refresh failed: {exc}")
+        try:
+            self.gpu = gpu_summary()
+        except Exception:  # pragma: no cover - defensive
+            self.gpu = GpuInfo(False, "GPU: n/a")
+        self.refreshed_at = time.time()
+
+    def _engine_rows(self) -> list[EngineRow]:
+        rows: list[EngineRow] = []
+        try:
+            statuses = {s.get("family"): s for s in self.manager.list_services()}
+        except Exception:
+            statuses = {}
+        try:
+            harness_families = {
+                m.serving.family for m in list_models()
+                if m.serving is not None and m.runtime == "custom-harness"
+            }
+        except Exception:
+            harness_families = set()
+        for desc in list_services():
+            fam = desc.family
+            if harness_families and fam not in harness_families:
+                continue  # resident vLLM pair lives in the Stack tab
+            st = statuses.get(fam) or {}
+            running = bool(st.get("running"))
+            health = str(st.get("health") or ("unknown" if running else "down"))
+            ready: bool | None = None
+            model: str | None = None
+            if running:
+                ready_url = desc.ready_url or ""
+                if ready_url.endswith("/v1/models") or "/v1/models" in ready_url:
+                    ready, model = _active_model(desc.models_url, self._http_get)
+                elif desc.ready_url:
+                    try:
+                        code, _ = self._http_get(desc.ready_url)
+                    except Exception:
+                        code = 0
+                    ready = True if code == 200 else (False if code else None)
+            previous = next((r for r in self.engines if r.family == fam), None)
+            rows.append(
+                EngineRow(
+                    family=fam,
+                    image=desc.image,
+                    port=desc.host_port,
+                    running=running,
+                    health=health,
+                    ready=ready,
+                    model=model,
+                    pending_device=previous.pending_device if previous else "auto",
+                    pending_model=previous.pending_model if previous else None,
+                )
+            )
+        return rows
+
+    # -- engine actions -------------------------------------------------
+    def variants(self, family: str) -> list[str]:
+        """Catalog model ids for *family* (gateway-compatible first)."""
+        try:
+            specs = [m for m in list_models() if m.serving is not None
+                     and m.serving.family == family]
+        except Exception:
+            return []
+        compat = [s.id for s in specs if s.gateway_compatible]
+        rest = [s.id for s in specs if not s.gateway_compatible]
+        return compat + rest
+
+    def start_engine(
+        self, family: str, device: str = "auto", model_id: str | None = None
+    ) -> dict:
+        try:
+            result = self.manager.start(family, device=device, model_id=model_id)
+        except TypeError:
+            # FakeServiceManager.start(family, device) has no model_id kwarg.
+            try:
+                result = self.manager.start(family, device=device)
+            except Exception as exc:
+                return {"ok": False, "error": str(exc)}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+        ok = bool(result.get("started", result.get("running")))
+        self.note(f"start {family}: {'ok' if ok else result.get('error', '?')}")
+        return {"ok": ok, **result}
+
+    def stop_engine(self, family: str) -> dict:
+        try:
+            result = self.manager.stop(family)
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+        ok = "error" not in result
+        self.note(f"stop {family}: {'ok' if ok else result.get('error', '?')}")
+        return {"ok": ok, **result}
+
+    def engine_logs(self, family: str, tail: int = 200) -> str:
+        try:
+            return self.manager.logs(family, tail=tail)
+        except Exception as exc:
+            return f"<logs unavailable: {exc}>"
+
+    def wait_engine_ready(self, family: str, timeout: float = 300.0) -> bool:
+        try:
+            return bool(self.manager.wait_ready(family, timeout=timeout))
+        except Exception:
+            return False
+
+    # -- stack actions --------------------------------------------------
+    def stack_op(self, service: str, op: str) -> dict:
+        try:
+            result = self.compose.service_op(service, op)
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+        ok = bool(result.get("ok"))
+        self.note(f"{op} {service}: {'ok' if ok else result.get('error', '?')}")
+        return result
+
+    def stack_up(self, services: list[str] | None = None) -> dict:
+        try:
+            result = self.compose.up(services)
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+        self.note(f"up {','.join(services or []) or 'stack'}: "
+                  f"{'ok' if result.get('ok') else result.get('error', '?')}")
+        return result
+
+    def stack_down(self) -> dict:
+        try:
+            result = self.compose.down()
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+        self.note(f"down: {'ok' if result.get('ok') else result.get('error', '?')}")
+        return result
+
+    def stack_logs(self, service: str, tail: int = 200) -> str:
+        try:
+            return self.compose.logs(service, tail=tail)
+        except Exception as exc:
+            return f"<logs unavailable: {exc}>"
+
+    # -- configuration --------------------------------------------------
+    def load_selection(self) -> None:
+        state = load_state(self.state_path)
+        stt = state.stt_id or DEFAULT_STT_ID
+        tts = state.tts_id or DEFAULT_TTS_ID
+        self.selection = SelectionView(
+            stt_id=stt,
+            tts_id=tts,
+            llm_model=state.llm_model or DEFAULT_LLM_MODEL,
+            stt_device=(state.devices or {}).get("stt", "auto"),
+            tts_device=(state.devices or {}).get("tts", "auto"),
+        )
+
+    def save_selection(self) -> dict:
+        sel = self.selection
+        try:
+            save_state(
+                self.state_path,
+                DesiredState(
+                    stt_id=sel.stt_id, tts_id=sel.tts_id,
+                    llm_model=sel.llm_model,
+                    devices={"stt": sel.stt_device, "tts": sel.tts_device},
+                ),
+            )
+        except Exception as exc:
+            self.note(f"save failed: {exc}")
+            return {"ok": False, "error": str(exc)}
+        self.note(f"saved selection to {self.state_path}")
+        return {"ok": True, "path": str(self.state_path)}
+
+    def set_slot(self, slot: str, model_id: str | None) -> dict:
+        if slot not in ("stt", "tts"):
+            return {"ok": False, "error": f"unknown slot {slot!r}"}
+        if model_id is not None:
+            try:
+                spec = get_model(model_id)
+            except Exception as exc:
+                return {"ok": False, "error": str(exc)}
+            if spec is None or spec.role != slot:
+                return {"ok": False,
+                        "error": f"{model_id!r} is not a {slot} model"}
+        sel = self.selection
+        if slot == "stt":
+            self.selection = SelectionView(sel.stt_id if model_id is None else model_id,
+                                            sel.tts_id, sel.llm_model,
+                                            sel.stt_device, sel.tts_device)
+        else:
+            self.selection = SelectionView(sel.stt_id,
+                                            sel.tts_id if model_id is None else model_id,
+                                            sel.llm_model,
+                                            sel.stt_device, sel.tts_device)
+        return {"ok": True}
+
+    def set_device(self, role: str, device: str) -> dict:
+        if role not in ("stt", "tts"):
+            return {"ok": False, "error": f"unknown role {role!r}"}
+        if device not in ("auto", "cpu", "cuda"):
+            return {"ok": False, "error": f"unknown device {device!r}"}
+        sel = self.selection
+        if role == "stt":
+            self.selection = SelectionView(sel.stt_id, sel.tts_id, sel.llm_model,
+                                            device, sel.tts_device)
+        else:
+            self.selection = SelectionView(sel.stt_id, sel.tts_id, sel.llm_model,
+                                            sel.stt_device, device)
+        return {"ok": True}
+
+    def set_llm(self, llm_model: str) -> dict:
+        if not isinstance(llm_model, str) or not llm_model.strip():
+            return {"ok": False, "error": "llm model must be non-blank"}
+        sel = self.selection
+        self.selection = SelectionView(sel.stt_id, sel.tts_id, llm_model.strip(),
+                                        sel.stt_device, sel.tts_device)
+        return {"ok": True}
+
+    def _controller_selection(self):  # type: ignore[no-untyped-def]
+        sel = self.selection
+        return _controller.Selection(
+            stt_id=sel.stt_id, tts_id=sel.tts_id, llm_model=sel.llm_model,
+            stt_device=sel.stt_device, tts_device=sel.tts_device,
+        )
+
+    def plan_preview(self) -> dict:
+        """Validate the selection; return actions or errors (never raises)."""
+        try:
+            errors = _controller.validate(self._controller_selection())
+        except Exception as exc:
+            return {"ok": False, "errors": [{"code": "internal", "message": str(exc)}]}
+        if errors:
+            return {"ok": False, "errors": errors}
+        try:
+            actions = _controller.plan(self._controller_selection())
+        except Exception as exc:
+            return {"ok": False, "errors": [{"code": "internal", "message": str(exc)}]}
+        return {"ok": True, "actions": [
+            {"kind": a.kind, "detail": a.detail} for a in actions]}
+
+    def write_override(self, path: str | None = None) -> dict:
+        """Write a compose override for the selection (validates first)."""
+        preview = self.plan_preview()
+        if not preview.get("ok"):
+            return {"ok": False, "errors": preview.get("errors", [])}
+        out = path or "compose.factory.yaml"
+        try:
+            sel = self._controller_selection()
+            errors = _controller.validate(sel)
+            if errors:
+                return {"ok": False, "errors": errors}
+            override = _compose.build_override(sel)
+            text = _compose.dump_compose_yaml(override)
+            Path(out).write_text(text if text.endswith("\n") else text + "\n",
+                                 encoding="utf-8")
+        except Exception as exc:
+            self.note(f"override failed: {exc}")
+            return {"ok": False, "error": str(exc)}
+        self.note(f"wrote override to {out}")
+        return {"ok": True, "path": out}
+
+    def role_models(self, role: str) -> list[str]:
+        try:
+            return [m.id for m in list_models(role) if m.gateway_compatible]
+        except Exception:
+            return []
+
+
+__all__ = [
+    "EngineRow",
+    "GpuInfo",
+    "SelectionView",
+    "Store",
+    "gpu_summary",
+]

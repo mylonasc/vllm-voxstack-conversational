@@ -1,0 +1,214 @@
+"""Tests for the TUI store (fakes only: no docker, no curses, no network)."""
+
+from __future__ import annotations
+
+import json
+
+from factory.tui.store import Store, gpu_summary
+
+
+class FakeManager:
+    """ServiceManager-shaped fake with scripted statuses."""
+
+    def __init__(self, statuses=None):
+        self.statuses = dict(statuses or {})
+        self.calls: list[tuple] = []
+        self.fail_start: set[str] = set()
+
+    def list_services(self):
+        return [{"family": fam, "running": st.get("running", False),
+                 "health": st.get("health", "unknown")}
+                for fam, st in self.statuses.items()]
+
+    def status(self, family):
+        return {"family": family, **self.statuses.get(family, {"running": False})}
+
+    def start(self, family, device="auto", model_id=None):
+        self.calls.append(("start", family, device, model_id))
+        if family in self.fail_start:
+            return {"started": False, "running": False, "error": "boom"}
+        self.statuses.setdefault(family, {})["running"] = True
+        return {"started": True, "running": True, "family": family}
+
+    def stop(self, family):
+        self.calls.append(("stop", family))
+        self.statuses.setdefault(family, {})["running"] = False
+        return {"stopped": True, "running": False, "family": family}
+
+    def logs(self, family, tail=200):
+        return f"{family} log line"
+
+    def wait_ready(self, family, timeout=300.0):
+        return True
+
+
+class FakeCompose:
+    def __init__(self, rows=()):
+        self.rows = list(rows)
+        self.calls: list[tuple] = []
+
+    def list_stack(self):
+        return list(self.rows)
+
+    def service_op(self, service, op):
+        self.calls.append((op, service))
+        return {"ok": True, "service": service, "op": op}
+
+    def up(self, services=None):
+        self.calls.append(("up", services))
+        return {"ok": True, "op": "up"}
+
+    def down(self):
+        self.calls.append(("down",))
+        return {"ok": True, "op": "down"}
+
+    def logs(self, service, tail=200):
+        return f"{service} compose log"
+
+
+def _models_http(body: dict, code: int = 200):
+    def _get(url):
+        assert url.endswith("/v1/models")
+        return code, json.dumps(body).encode()
+    return _get
+
+
+def test_refresh_builds_engine_rows_offline(tmp_path):
+    store = Store(manager=FakeManager(), compose=FakeCompose(),
+                  state_path=tmp_path / "desired.json")
+    store.refresh()
+    families = [row.family for row in store.engines]
+    assert "qwen3-asr" in families and "kyutai-stt" in families
+    assert all(row.running is False for row in store.engines)
+    assert store.last_message == "" or isinstance(store.last_message, str)
+
+
+def test_engine_running_row_reports_model_identity(tmp_path):
+    manager = FakeManager({"cohere-transcribe": {"running": True, "health": "ok"}})
+    body = {"data": [{"id": "cohere/x",
+                      "capabilities": {"provenance": {"model": "CohereLabs/cohere-transcribe-2.0-vllm"}}}]}
+    store = Store(manager=manager, compose=FakeCompose(),
+                  state_path=tmp_path / "desired.json",
+                  http_get=_models_http(body))
+    store.refresh()
+    row = next(r for r in store.engines if r.family == "cohere-transcribe")
+    assert row.running is True and row.ready is True
+    assert row.model == "CohereLabs/cohere-transcribe-2.0-vllm"
+
+
+def test_engine_row_unhealthy_when_models_probe_fails(tmp_path):
+    manager = FakeManager({"cohere-transcribe": {"running": True}})
+    store = Store(manager=manager, compose=FakeCompose(),
+                  state_path=tmp_path / "desired.json",
+                  http_get=_models_http({}, code=500))
+    store.refresh()
+    row = next(r for r in store.engines if r.family == "cohere-transcribe")
+    assert row.ready is False and row.model is None
+
+
+def test_start_stop_delegate_and_note(tmp_path):
+    manager = FakeManager()
+    store = Store(manager=manager, compose=FakeCompose(),
+                  state_path=tmp_path / "desired.json")
+    assert store.start_engine("kyutai-stt", "cpu")["ok"] is True
+    assert ("start", "kyutai-stt", "cpu", None) in manager.calls
+    assert "start kyutai-stt: ok" in store.last_message
+    assert store.stop_engine("kyutai-stt")["ok"] is True
+    manager.fail_start.add("granite-turboctc")
+    result = store.start_engine("granite-turboctc")
+    assert result["ok"] is False
+
+
+def test_variants_lists_catalog_models(tmp_path):
+    store = Store(manager=FakeManager(), compose=FakeCompose(),
+                  state_path=tmp_path / "desired.json")
+    variants = store.variants("kyutai-stt")
+    assert "kyutai/stt-1b-en_fr-trfs" in variants
+    assert "kyutai/stt-2.6b-en-trfs" in variants
+
+
+def test_selection_save_load_roundtrip_and_validation(tmp_path):
+    path = tmp_path / "desired.json"
+    store = Store(manager=FakeManager(), compose=FakeCompose(), state_path=path)
+    assert store.set_slot("stt", "Qwen/Qwen3-ASR-0.6B-hf")["ok"] is True
+    assert store.set_slot("tts", "Qwen/Qwen3-ASR-0.6B-hf")["ok"] is False  # wrong role
+    assert store.set_slot("nope", "x")["ok"] is False
+    assert store.set_device("stt", "cpu")["ok"] is True
+    assert store.set_device("stt", "tpu")["ok"] is False
+    assert store.set_llm("  ")["ok"] is False
+    assert store.set_llm("gpt-4o-mini")["ok"] is True
+    assert store.save_selection()["ok"] is True
+    reloaded = Store(manager=FakeManager(), compose=FakeCompose(), state_path=path)
+    assert reloaded.selection.stt_id == "Qwen/Qwen3-ASR-0.6B-hf"
+    assert reloaded.selection.stt_device == "cpu"
+    assert reloaded.selection.llm_model == "gpt-4o-mini"
+    preview = reloaded.plan_preview()
+    assert preview["ok"] is True and isinstance(preview["actions"], list)
+
+
+def test_plan_preview_reports_errors(tmp_path):
+    store = Store(manager=FakeManager(), compose=FakeCompose(),
+                  state_path=tmp_path / "desired.json")
+    store.selection = store.selection.__class__(
+        "no/such-model", store.selection.tts_id, store.selection.llm_model,
+        store.selection.stt_device, store.selection.tts_device)
+    preview = store.plan_preview()
+    assert preview["ok"] is False and preview["errors"]
+
+
+def test_write_override_creates_file(tmp_path):
+    out = tmp_path / "compose.factory.yaml"
+    store = Store(manager=FakeManager(), compose=FakeCompose(),
+                  state_path=tmp_path / "desired.json")
+    result = store.write_override(str(out))
+    assert result["ok"] is True and out.is_file()
+    assert "services:" in out.read_text()
+
+
+def test_stack_actions_delegate(tmp_path):
+    compose = FakeCompose()
+    store = Store(manager=FakeManager(), compose=compose,
+                  state_path=tmp_path / "desired.json")
+    assert store.stack_op("api", "restart")["ok"] is True
+    assert ("restart", "api") in compose.calls
+    assert store.stack_up(["api"])["ok"] is True
+    assert store.stack_down()["ok"] is True
+    assert store.stack_logs("api") == "api compose log"
+
+
+def test_gpu_summary_parses_nvidia_smi():
+    info = gpu_summary(runner=lambda cmd: "4096, 24564\n")
+    assert info.available is True and info.text == "GPU 4G/24G"
+    assert gpu_summary(runner=lambda cmd: (_ for _ in ()).throw(OSError())) \
+        .available is False
+    assert gpu_summary(runner=lambda cmd: "garbage").available is False
+
+
+def test_cli_tui_subcommand_calls_console(monkeypatch, capsys):
+    from factory import cli
+
+    seen: dict = {}
+
+    def _fake_main(argv):
+        seen["argv"] = argv
+        return 0
+
+    monkeypatch.setattr("factory.tui.app.main", _fake_main)
+    assert cli.main(["tui", "--state-path", "/tmp/x.json", "--refresh", "2"]) == 0
+    assert seen["argv"] == ["--state-path", "/tmp/x.json", "--refresh", "2.0"]
+
+
+def test_store_never_raises_on_broken_backends(tmp_path):
+    class _Boom:
+        def __getattr__(self, _name):
+            raise AssertionError("must not be called")
+
+    class _BoomCompose:
+        def list_stack(self):
+            raise OSError("daemon down")
+
+    store = Store(manager=_Boom(), compose=_BoomCompose(),
+                  state_path=tmp_path / "desired.json")
+    store.refresh()  # engine rows fail -> noted, not raised
+    assert "failed" in store.last_message
+    assert store.stack == []

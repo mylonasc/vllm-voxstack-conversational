@@ -86,3 +86,15 @@ Validates, then writes a `docker compose -f deploy/compose.yaml -f <out>
 up -d <service>` override (vLLM `MODEL`/`MODEL_FAMILY` env plus custom
 services with ports, shared cache volume, GPU reservations). `--dry-run`
 prints the YAML instead of writing. Invalid selection → exit 2.
+
+## factory tui
+
+```bash
+python -m factory tui [--state-path PATH] [--refresh SECONDS]
+# or: python -m factory.tui [...]
+```
+
+Interactive service console (needs a terminal): live engine + compose-stack
+status, start/stop/restart with device and model choice, log viewer,
+selection editing with plan preview and override writer. `q` quits,
+`1/2/3` switch tabs, `?` is inline in the footer. No terminal → exit 2.

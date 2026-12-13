@@ -28,6 +28,21 @@ PYTHONPATH=. python -m factory active             # merged live selection
 the ordered actions (`stop_service → supervisor_load → start_service →
 wait_ready`) without touching anything.
 
+## Interactive console
+
+```bash
+PYTHONPATH=. python -m factory tui   # engines + stack + config, live
+```
+
+A curses console over the same control planes: the **Engines** tab shows
+every custom-harness family with live running/health/ready/model state and
+starts/stops it (device + model variant selectable); the **Stack** tab
+tracks the known compose services (`vllm`, `vllm-tts`, `api`, `admin`,
+`agent`) in whatever project they run under and offers up/stop/restart/
+down plus logs; the **Config** tab edits the STT/TTS/LLM selection and
+devices, saves the desired-state file, previews the plan, and writes the
+compose override. Needs an interactive terminal.
+
 ## Run a custom engine
 
 Build the repo Dockerfile (never the upstream base image directly — entrypoints
