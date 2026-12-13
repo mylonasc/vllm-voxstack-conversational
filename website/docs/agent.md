@@ -9,8 +9,7 @@ The `agent` service (port 8103) runs **one Pipecat pipeline per browser
 connection**, orchestrating the local engines with a remote LLM:
 
 ```
-microphone → gateway STT (Voxtral engine) → OpenAI LLM
-    → gateway TTS (Qwen3-TTS engine) → speaker
+microphone → gateway batch STT → OpenAI LLM → gateway buffered TTS → speaker
 ```
 
 Only the LLM call leaves the box; STT and TTS stay on the LAN. This is the
@@ -46,10 +45,14 @@ without touching the pipeline wiring (`apps/agent/pipeline.py`,
 | VAD | Silero ONNX analyzer | Any Pipecat VAD analyzer |
 | Transport | `RawPcmSerializer` over FastAPI WebSocket | Any Pipecat transport |
 
-The agent follows the engines: with `AGENT_STT_MODEL` / `AGENT_TTS_MODEL`
-empty (recommended), STT/TTS track whatever the admin dashboard last loaded —
-switching the engine model mid-day changes the agent's voices and
-languages with no restart. Set them to pin a model instead.
+With `AGENT_STT_MODEL` / `AGENT_TTS_MODEL` empty (recommended), the agent
+uses the gateway's defaults. In a factory stack these are the planned
+bindings; in an unplanned stack, the resident models remain admin-managed.
+Leave `AGENT_TTS_VOICE` blank to use the active catalog's first voice, or
+configure a specific name. The agent reads [`GET /engines`](./http-api#selecting-a-speech-engine)
+when listing voices and starting a session, without changing the configured
+voice. A configured voice that's not in the active catalog needs to be
+corrected or overridden with a valid per-session voice.
 
 ## Endpoints
 
@@ -58,17 +61,14 @@ languages with no restart. Set them to pin a model instead.
 | `GET` | `/health` | Liveness, gateway URL, whether the OpenAI key is set |
 | `GET` | `/ready` | 200 only when the gateway answers |
 | `GET` | `/events?session=<id>` | SSE: turns, partials, tokens, stage states |
-| `GET` | `/v1/voices` | Fixed voice catalog + uploaded clone voices |
+| `GET` | `/v1/voices` | Active engine's voice catalog, with a configured fallback, plus uploaded clones when enabled |
 | `POST` | `/v1/voices` | Upload a clone sample (requires cloning enabled) |
 | `WS` | `/ws?session=<id>` | 16 kHz PCM16 in/out; closes 1011 without `OPENAI_API_KEY` |
 
 Try it: `./scripts/serve-demos.sh`, open
-`http://localhost:5173/agent.html`, press Talk. The agent demo has a voice dropdown (`AGENT_TTS_VOICES`, comma-separated)
+`http://localhost:5173/agent.html`, press Talk. The agent demo has a voice dropdown (fallback: `AGENT_TTS_VOICES`, comma-separated)
 sent per connection as `/ws?voice=…`, so tabs do not interfere. Unknown names
 are rejected with code 1008 before any audio flows. With
 `AGENT_VOICE_CLONING=true` (cloning-capable engines only) the demo also
 offers recording a sample, uploaded to `POST /v1/voices` and selectable as
 `clone:<id>` (`GET /v1/voices` lists catalog + clones).
-`http://localhost:5173/agent.html`, press Talk. To hear the [spike
-voices](./spikes/voices) in a real conversation, load the corresponding
-engine model from the admin dashboard first — the agent follows it.

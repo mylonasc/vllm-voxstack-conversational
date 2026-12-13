@@ -129,3 +129,35 @@ async def test_agent_voice_resolution_and_fetch() -> None:
         found = await fetch_engine_capabilities("http://gw:8100", client)
     assert found["stt"]["tasks"] == ["transcribe-streaming"]
     assert found["tts"]["voices"] == ["alba"]
+
+
+async def test_agent_voices_follow_the_active_gateway_binding() -> None:
+    from apps.agent.capabilities import active_tts_capabilities, select_default_voice
+    from apps.agent.config import AgentSettings
+
+    resident = {"id": "qwen3-tts", "role": "tts", "model": "qwen", "status": "ready",
+                "default": False, "capabilities": {"voices": ["ryan"]}}
+    custom = {"id": "libra-tts", "role": "tts", "model": "Ekam/Libra-TTS", "status": "ready",
+              "default": True, "capabilities": {"voices": ["aliya", "nina"]}}
+    settings = AgentSettings(gateway_base_url="http://gw:8100", gateway_api_key="local-test",
+                             tts_voice="nina", _env_file=None)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/engines"
+        assert request.headers["authorization"] == "Bearer local-test"
+        return httpx.Response(200, json={"data": [resident, custom]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        voices = (await active_tts_capabilities(settings, client))["voices"]
+        assert select_default_voice(settings, voices) == "nina"
+        assert select_default_voice(settings.model_copy(update={"tts_voice": ""}), voices) == "aliya"
+        assert select_default_voice(settings.model_copy(update={"tts_voice": "wrong"}), voices) is None
+        pinned = settings.model_copy(update={"tts_model": "qwen"})
+        assert await active_tts_capabilities(pinned, client) == {}  # do not fall back to another row
+        external = settings.model_copy(update={"tts_url_override": "http://other/v1/audio/speech"})
+        assert await active_tts_capabilities(external, client) == {}
+        custom["status"] = "loading"
+        assert await active_tts_capabilities(settings, client) == {}
+        resident["default"], custom["default"] = True, False
+        assert (await active_tts_capabilities(settings, client))["voices"] == ["ryan"]
+    assert settings.tts_voice == "nina"

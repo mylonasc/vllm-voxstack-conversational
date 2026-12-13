@@ -126,6 +126,12 @@ def build_override(sel) -> dict:
         }
 
     custom_families: list[tuple[str, int | None]] = []
+    bindings: list[dict[str, str]] = []
+    for spec, service, role in ((stt_spec, "vllm", "stt"), (tts_spec, "vllm-tts", "tts")):
+        if spec is not None and service in services:
+            bindings.append({"id": spec.family, "role": role, "model": spec.id,
+                             "base_url": f"http://{service}:8000", "runtime": spec.runtime})
+            services[service]["environment"]["ADMIN_RESTORE_LAST_MODEL"] = "false"
     for spec, device in (
         (stt_spec, stt_device),
         (tts_spec, tts_device),
@@ -201,6 +207,12 @@ def build_override(sel) -> dict:
             }
         services[fam] = svc
         custom_families.append((fam, container))
+        if container is not None:
+            binding = {"id": fam, "role": spec.role, "model": launch.model_id,
+                       "base_url": f"http://{fam}:{container}", "runtime": spec.runtime}
+            if fam == "libra-tts":
+                binding["default_language"] = "en"
+            bindings.append(binding)
 
     residents = {name for name in ("vllm", "vllm-tts") if name in services}
     if services and (custom_families or len(residents) < 2):
@@ -225,7 +237,7 @@ def build_override(sel) -> dict:
                 "ENGINE_BASE_URLS": json.dumps(engine_urls, sort_keys=True)
             }
         # Keep MODEL in sync when STT is vLLM; when STT is custom the
-        # gateway resolves via ENGINE_BASE_URLS (P1 dispatch).
+        # Gateway dispatch uses ENGINE_BINDINGS; ENGINE_BASE_URLS retains the diagnostic proxy.
         if stt_spec is not None and getattr(stt_spec, "runtime", None) == "vllm":
             api_env = dict(api.get("environment", {}))
             api_env["MODEL"] = getattr(stt_spec, "id", stt_id)
@@ -238,6 +250,11 @@ def build_override(sel) -> dict:
         for name in ("vllm", "vllm-tts"):
             if name not in residents:
                 services[name] = {"profiles": [_UNSELECTED_PROFILE]}
+
+    if bindings:
+        # Keep catalog identity and internal addressing together, even for the
+        # default pair. No per-app fallback to an unselected engine.
+        services.setdefault("api", {}).setdefault("environment", {})["ENGINE_BINDINGS"] = json.dumps(bindings)
 
     out: dict = {"services": services}
     if any(

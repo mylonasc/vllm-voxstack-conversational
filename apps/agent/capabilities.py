@@ -1,20 +1,63 @@
-"""Capability-driven engine selection for the voice agent (EIFN-08).
-
-The agent talks to the gateway, not to engines directly. At startup it
-fetches ``GET /v1/models`` (extended with v0.2 capability records) and
-selects voices/models from declared capabilities instead of static config.
-Every lookup degrades to the operator-configured values when the gateway
-is unreachable or serves no record — startup must never depend on it.
-"""
+"""Voice catalog lookup for the gateway binding the agent calls."""
 
 from __future__ import annotations
 
 import logging
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
+from .config import AgentSettings
+
 logger = logging.getLogger(__name__)
+
+
+async def active_tts_capabilities(settings: AgentSettings, client: httpx.AsyncClient) -> dict[str, Any]:
+    """Look up capabilities for the same gateway binding the agent calls."""
+    engine = None
+    if settings.tts_url_override and settings.tts_url_override.strip():
+        base, target = urlsplit(settings.gateway_base_url), urlsplit(settings.tts_url)
+        if (base.netloc, base.scheme) != (target.netloc, target.scheme):
+            return {}  # never use unrelated gateway metadata for an external URL
+        speech_path = "/v1/audio/speech"
+        if target.path != base.path + speech_path:
+            prefix = base.path + "/engines/"
+            if not target.path.startswith(prefix) or not target.path.endswith(speech_path):
+                return {}
+            engine = target.path[len(prefix):-len(speech_path)]
+            if not engine or "/" in engine:
+                return {}
+    headers = {"Authorization": f"Bearer {settings.gateway_api_key}"} if settings.gateway_api_key else {}
+    try:
+        response = await client.get(settings.gateway_base_url + "/engines", headers=headers, timeout=5)
+        response.raise_for_status()
+        inventory = response.json()
+    except (httpx.HTTPError, ValueError):
+        return {}
+    entries = inventory.get("data", []) if isinstance(inventory, dict) else []
+    if not isinstance(entries, list):
+        return {}
+    for row in entries:
+        if not isinstance(row, dict) or row.get("role") != "tts" or row.get("status") != "ready":
+            continue
+        if (row.get("id") == engine if engine is not None else row.get("default") is True) and (
+            not settings.tts_model or row.get("model") == settings.tts_model
+        ):
+            caps = row.get("capabilities")
+            return caps if isinstance(caps, dict) else {}
+    return {}
+
+
+def select_default_voice(settings: AgentSettings, catalog: list[str]) -> str | None:
+    """Preserve an explicitly configured voice, or use the active engine default."""
+    configured = settings.tts_voice.strip()
+    if not catalog:
+        return configured or "ryan"
+    matched = next((voice for voice in catalog if voice.casefold() == configured.casefold()), None)
+    if configured and "tts_voice" in settings.model_fields_set:
+        return matched
+    return catalog[0]
 
 
 async def fetch_engine_capabilities(

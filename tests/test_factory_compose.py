@@ -495,7 +495,12 @@ def test_mixed_pair_wires_only_selected_resident() -> None:
     assert "api" in override["services"]
 
 
-def test_default_pair_emits_no_api_override() -> None:
+def test_resident_pair_pins_api_bindings_without_changing_dependencies() -> None:
     sel = Selection(stt_id=VOXTRAL_ID, tts_id=QWEN06_ID)
     override = build_override(sel)
-    assert set(override["services"]) == {"vllm", "vllm-tts"}
+    api = override["services"]["api"]
+    assert "depends_on" not in api
+    assert [binding["model"] for binding in json.loads(api["environment"]["ENGINE_BINDINGS"])] == [
+        VOXTRAL_ID, QWEN06_ID,
+    ]
+    assert override["services"]["vllm"]["environment"]["ADMIN_RESTORE_LAST_MODEL"] == "false"

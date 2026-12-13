@@ -33,6 +33,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from . import __version__
+from .capabilities import active_tts_capabilities, select_default_voice
 from .config import AgentSettings, get_settings
 from .observe import SessionEvents
 from .pipeline import run_voice_session
@@ -40,7 +41,8 @@ from .voices import VoiceStore, VoiceValidationError
 
 
 def resolve_session_voice(
-    store: VoiceStore, settings: AgentSettings, voice: str | None
+    store: VoiceStore, settings: AgentSettings, voice: str | None,
+    catalog: list[str] | None = None,
 ) -> str | None:
     """Resolve a ``?voice=`` override to a usable voice name, or None.
 
@@ -50,8 +52,8 @@ def resolve_session_voice(
     """
 
     if not voice:
-        return settings.tts_voice
-    if voice in settings.tts_voice_list:
+        return select_default_voice(settings, catalog or [])
+    if voice in (catalog or settings.tts_voice_list):
         return voice
     clone_id = VoiceStore.split_clone_id(voice)
     if clone_id is not None and settings.voice_cloning and store.get(clone_id):
@@ -78,33 +80,6 @@ def create_app(settings: AgentSettings | None = None) -> FastAPI:
         app.state.settings = settings
         app.state.http_client = httpx.AsyncClient(timeout=httpx.Timeout(10.0))
         app.state.started_at = time.time()
-        # Capability-driven selection (EIFN-08): learn the engines' declared
-        # voices/models from the gateway; degrade to static config silently.
-        app.state.engine_capabilities = {}
-        try:
-            from apps.agent.capabilities import fetch_engine_capabilities
-
-            app.state.engine_capabilities = await fetch_engine_capabilities(
-                settings.gateway_base_url,
-                app.state.http_client,
-                api_key=settings.gateway_api_key,
-            )
-            tts_caps = app.state.engine_capabilities.get("tts", {})
-            if tts_caps.get("voices"):
-                from apps.agent.capabilities import resolve_tts_voice
-
-                settings.tts_voice = resolve_tts_voice(
-                    settings.tts_voice,
-                    [str(v) for v in tts_caps["voices"]],
-                    cloning_ok=settings.voice_cloning,
-                )
-                logger.info(
-                    "Gateway TTS catalog: %s (effective voice %s)",
-                    ", ".join(str(v) for v in tts_caps["voices"]),
-                    settings.tts_voice,
-                )
-        except Exception:
-            logger.warning("Engine capability probe failed", exc_info=True)
         logger.info(
             "Starting %s v%s (gateway=%s, llm=%s, openai=%s)",
             settings.app_name,
@@ -194,16 +169,14 @@ def create_app(settings: AgentSettings | None = None) -> FastAPI:
 
         settings: AgentSettings = request.app.state.settings
         store: VoiceStore = request.app.state.voice_store
-        caps = getattr(request.app.state, "engine_capabilities", {}) or {}
-        tts_caps = caps.get("tts") or {}
-        # Prefer the engine-declared catalog when the gateway served one;
-        # fall back to the operator-configured list otherwise.
-        voices = list(tts_caps.get("voices") or settings.tts_voice_list)
+        tts_caps = await active_tts_capabilities(settings, request.app.state.http_client)
+        catalog = list(tts_caps.get("voices") or [])
+        voices = catalog or settings.tts_voice_list
         return {
             "voices": voices,
             "cloned": store.list() if settings.voice_cloning else [],
             "voice_cloning": settings.voice_cloning,
-            "current": settings.tts_voice,
+            "current": select_default_voice(settings, catalog),
         }
 
     @app.post("/v1/voices", status_code=201)
@@ -267,9 +240,9 @@ def create_app(settings: AgentSettings | None = None) -> FastAPI:
                 code=1011, reason="OPENAI_API_KEY is not configured"
             )
             return
-        voice_name = resolve_session_voice(
-            websocket.app.state.voice_store, settings, voice
-        )
+        tts_caps = await active_tts_capabilities(settings, websocket.app.state.http_client)
+        voice_name = resolve_session_voice(websocket.app.state.voice_store, settings, voice,
+                                           list(tts_caps.get("voices") or []))
         if voice_name is None:
             await websocket.close(code=1008, reason=f"unknown voice {voice!r}")
             return

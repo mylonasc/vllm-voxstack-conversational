@@ -257,7 +257,7 @@ services:
       STT_URL: ${AGENT_STT_URL:-}
       TTS_URL: ${AGENT_TTS_URL:-}
       TTS_MODEL: ${AGENT_TTS_MODEL:-}
-      TTS_VOICE: ${AGENT_TTS_VOICE:-ryan}
+      TTS_VOICE: ${AGENT_TTS_VOICE:-}
       # Comma-separated catalog shown in the agent UI dropdown. Names must be
       # voices the TTS engine actually serves (verified against
       # Qwen3-TTS-12Hz-0.6B-CustomVoice; unknown names fail with a 400).

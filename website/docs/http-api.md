@@ -17,13 +17,32 @@ Auth when `SERVICE_API_KEY` is set: `Authorization: Bearer <key>` or
 | GET | `/health` | Liveness |
 | GET | `/ready` | Whether engines are serving |
 | GET | `/v1/models` | OpenAI-compatible model listing (capability payloads) |
-| GET | `/engines` | Shared engine inventory: custom families (role/runtime/URL) + resident voxtral/qwen3-tts slots (role/runtime/URL/model) |
-| GET,POST,PUT,DELETE | `/engines/{family}/{path}` | Single-front-door proxy to a custom engine (diagnostics; apps use canonical STT/TTS routes) |
-| WS | `/v1/realtime` | Transparent vLLM/OpenAI realtime proxy |
+| GET | `/engines` | Observed inventory of configured speech engines; does not expose upstream URLs |
+| GET,POST,PUT,DELETE | `/engines/{family}/{path}` | Raw custom-engine proxy for diagnostics; use the canonical speech routes in apps |
+| WS | `/v1/realtime` | vLLM/OpenAI realtime proxy |
 | WS | `/v1/stream` | Simplified raw-PCM streaming protocol |
-| POST | `/v1/audio/transcriptions` | Batch file STT (ffmpeg-converted, `transcription.done` collected) |
-| POST | `/v1/voices` | Voice listing for the TTS engine |
-| POST | `/v1/audio/speech` | TTS synthesis (`stream:true` relays vLLM-Omni SSE as base64 PCM) |
+| POST | `/v1/audio/transcriptions` | Batch file STT (multipart upload) |
+| POST | `/v1/voices` | Upload a cloning reference sample for a compatible engine |
+| POST | `/v1/audio/speech` | TTS synthesis; `stream:true` relays the selected upstream's stream format |
+
+### Selecting a speech engine
+
+`GET /engines` returns `data` rows with `id`, `role`, `runtime`, `default`,
+`status`, `model` (observed), `configured_model`, `default_language`, and
+`capabilities` (including tasks, voices and languages where available).
+Only offer ready engines with the required task. A configured engine can
+be `loading`, `unavailable`, or report a `model_mismatch`.
+
+Use the row's `id` as `engine`: a multipart field for transcriptions, a
+JSON field for speech, or a query parameter for the realtime WebSockets.
+Omit `engine` to use the configured default for that role. On a bound
+route, optional `model` is an assertion, not a switch; a different model
+returns HTTP 400 or closes the WebSocket. An unavailable binding returns
+HTTP 503 on speech requests, with no fallback to another engine. WebSocket
+routes require a ready vLLM realtime STT engine; for other STT engines use
+the batch endpoint. With `ENGINE_BINDINGS` set, `/ready` requires every
+configured binding to be ready and `/v1/models` lists only ready bindings.
+Without it, requests that omit `engine` keep the legacy resident routing.
 
 Interactive schema: `http://127.0.0.1:8100/docs`.
 

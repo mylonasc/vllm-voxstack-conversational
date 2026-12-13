@@ -43,9 +43,8 @@ class AgentSettings(BaseSettings):
     stt_model: str | None = None
     stt_language: str | None = None
     stt_timeout: float = Field(default=120.0, gt=0)
-    # Full STT/TTS endpoint overrides (e.g. gateway /engines proxy URLs for
-    # custom backends). When set, they win over gateway_base_url + fixed
-    # paths, so a factory-planned custom pair runs with settings only.
+    # Optional full endpoint overrides. Factory plans use the canonical
+    # gateway endpoints and do not need these overrides.
     stt_url_override: str | None = Field(default=None, validation_alias="STT_URL")
     tts_url_override: str | None = Field(default=None, validation_alias="TTS_URL")
 
