@@ -86,6 +86,71 @@ def test_stack_confirmation_preserves_exact_row(console, monkeypatch):
     console._handle_key(ord("n"))
 
 
+def test_qwen_tts_controls_select_exact_compose_container(console, monkeypatch):
+    worker = Mock()
+    monkeypatch.setattr(console, "_run_worker", worker)
+    targets = [StackService("vllm-tts", project, (), "exited", f"{project}-qwen", project,
+                            device="cuda") for project in ("a", "b")]
+    console.store.engines.extend(console.store._compose_engines(targets))
+    console._handle_key(ord("2"))
+    console._handle_key(app.curses.KEY_NPAGE)
+    console._draw()
+    console.store.engines.reverse()
+    console._handle_key(ord("\n"))
+    assert console.popup.title == "Qwen3-TTS"
+    details = " ".join(console.popup.lines)
+    assert "b/vllm-tts / b-qwen" in details and "vllm-omni | Device: cuda" in details
+    console._handle_key(27)
+    console._handle_key(ord("s"))
+    assert worker.call_args.args[1:] == (console.store.stack_op, targets[1], "up")
+    console._handle_key(ord("x"))
+    assert console.popup.title == "stop b-qwen?"
+    console._handle_key(ord("y"))
+    assert worker.call_args.args[1:] == (console.store.stack_op, targets[1], "stop")
+    console._handle_key(ord("l"))
+    assert worker.call_args.args[1:] == (console.store.stack_logs, targets[1])
+
+
+def test_help_opens_from_each_tab_and_can_scroll(console):
+    for tab in "1234":
+        console._handle_key(ord(tab))
+        console._handle_key(ord("h" if tab == "1" else "?"))
+        assert console.popup.title == "VoxStack Help"
+        text = " ".join(console.popup.lines)
+        assert all(token in text for token in ("Docker Compose", "OPENAI_API_KEY", "voxstack-tui"))
+        console._handle_key(app.curses.KEY_NPAGE)
+        console._draw()
+        assert console.popup.scroll > 0
+        console._handle_key(ord("q"))
+        assert console.popup is None and console.tab == int(tab) - 1
+
+
+def test_config_disable_and_review_before_apply(console, monkeypatch):
+    worker = Mock()
+    monkeypatch.setattr(console, "_run_worker", worker)
+    console._handle_key(ord("4"))
+    console._handle_key(ord("\n"))
+    console.popup_cursor = len(console.popup.options) - 1
+    assert console.popup.options[-1] == "(disabled)"
+    console._handle_key(ord("\n"))
+    assert console.store.selection.stt_id is None
+    console.cursor[3] = 9
+    console._handle_key(ord("\n"))
+    assert console.popup.title == "Apply deployment?"
+    assert "TTS (cuda)" in " ".join(console.popup.lines)
+    console._draw()
+    worker.assert_not_called()
+    console._handle_key(ord("n"))
+    assert console.popup is None
+    console._handle_key(ord("\n"))
+    console._handle_key(ord("y"))
+    assert worker.call_args.args[1] == console.store.apply_configuration
+    assert set(worker.call_args.args[2].expected) == {"qwen3-tts"}
+    console.store.set_device("tts", "cpu")
+    console._handle_key(ord("\n"))
+    assert console.popup.title == "Invalid deployment"
+
+
 def test_action_error_visible_in_popup(console):
     def fail():
         return {"ok": False, "error": "container name already in use"}

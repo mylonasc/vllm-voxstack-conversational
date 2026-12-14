@@ -5,7 +5,7 @@ from subprocess import CompletedProcess
 
 import pytest
 
-from factory.tui.compose_client import ComposeClient
+from factory.tui.compose_client import ComposeClient, StackService
 
 BASE = "/repo/deploy/compose.yaml"
 
@@ -81,6 +81,28 @@ def test_docker_error_is_not_an_empty_stack():
 
     with pytest.raises(RuntimeError, match="daemon down"):
         ComposeClient(fail).list_stack()
+
+
+def test_resident_logs_and_inventory_use_exact_containers():
+    resident = StackService("vllm-tts", "mixed", (), "running", "tts", "tts-id")
+    gateway = StackService("api", "mixed", (), "running", "api", "api-id")
+    calls = []
+
+    def run(cmd):
+        calls.append(cmd)
+        if cmd[1] == "logs":
+            return CompletedProcess(cmd, 0, "supervisor startup\n", "")
+        if cmd[2] == "tts-id":
+            return CompletedProcess(cmd, 0, "\x1b[31mmodel child logs\x1b[0m\n", "")
+        return CompletedProcess(cmd, 0, '{"inventory": {"data": []}, "hosts": {}}', "")
+
+    client = ComposeClient(run)
+    assert "--- vLLM model logs ---\nmodel child logs" in client.logs(resident)
+    assert calls[0] == ["docker", "logs", "--tail", "200", "--", "tts-id"]
+    assert calls[1][:4] == ["docker", "exec", "tts-id", "python3"]
+    assert client.gateway_status(gateway, inventory_only=True)["inventory"]["data"] == []
+    assert calls[2][:4] == ["docker", "exec", "api-id", "python3"]
+    assert "/engines" in calls[2][-1]
 
 
 def test_missing_service_creation_refuses_a_stale_target():

@@ -22,6 +22,10 @@ class _Override(dict):
     """
 
 
+class ReplaceList(list):
+    """Use Compose's !override tag instead of merging a service list."""
+
+
 _UNSELECTED_PROFILE = "factory-unselected"
 
 
@@ -327,10 +331,11 @@ def dump_compose_yaml(compose: dict) -> str:
                         lines.append(f"{pad}{k}:")
                         emit(val, indent + 1)
                 elif isinstance(val, list):
+                    tag = " !override" if isinstance(val, ReplaceList) else ""
                     if val == []:
-                        lines.append(f"{pad}{k}: []")
+                        lines.append(f"{pad}{k}:{tag} []")
                     else:
-                        lines.append(f"{pad}{k}:")
+                        lines.append(f"{pad}{k}:{tag}")
                         emit(val, indent + 1)
                 else:
                     lines.append(f"{pad}{k}: {_scalar(val)}")

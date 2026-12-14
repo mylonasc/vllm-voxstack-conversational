@@ -19,7 +19,7 @@ from __future__ import annotations
 import subprocess
 import time
 import urllib.request
-from collections import deque
+from collections import Counter, deque
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,6 +33,7 @@ from ..services.manager import FakeServiceManager
 from ..services.state import DesiredState, load_state, save_state
 from . import images as _images
 from .compose_client import ComposeClient, StackService
+from .deployment import PROJECT, Deployment, apply, prepare
 
 _HTTP_TIMEOUT = 1.5
 
@@ -49,6 +50,17 @@ class EngineRow:
     pending_device: str = "auto"
     pending_model: str | None = None
     image_present: bool | None = None
+    role: str = ""
+    runtime: str = "custom-harness"
+    device: str = ""
+    compose_row: StackService | None = None
+    binding: str = "unknown"
+    configured_model: str | None = None
+
+    @property
+    def key(self) -> tuple:
+        target = self.compose_row
+        return (self.family, target.project, target.service, target.container) if target else (self.family,)
 
 
 @dataclass
@@ -198,12 +210,14 @@ class Store:
         except Exception as exc:
             stack = []
             error = f"Stack discovery failed: {exc}"
+        if engines is not None and error is None:
+            engines.extend(self._compose_engines(stack))
         gpu = gpu_summary()
         with lock if lock is not None else nullcontext():
             if engines is not None:
-                previous = {row.family: row for row in self.engines}
+                previous = {row.key: row for row in self.engines}
                 for row in engines:
-                    if old := previous.get(row.family):
+                    if old := previous.get(row.key):
                         row.pending_device = old.pending_device
                         row.pending_model = old.pending_model
                 self.engines = engines
@@ -218,17 +232,11 @@ class Store:
             statuses = {s.get("family"): s for s in self.manager.list_services()}
         except Exception:
             statuses = {}
-        try:
-            harness_families = {
-                m.serving.family for m in list_models()
-                if m.serving is not None and m.runtime == "custom-harness"
-            }
-        except Exception:
-            harness_families = set()
+        roles = family_roles()
         for desc in list_services():
             fam = desc.family
-            if harness_families and fam not in harness_families:
-                continue  # resident vLLM pair lives in the Stack tab
+            if fam not in roles:
+                continue
             st = statuses.get(fam) or {}
             running = bool(st.get("running"))
             health = str(st.get("health") or ("unknown" if running else "down"))
@@ -259,9 +267,60 @@ class Store:
                     ready=ready,
                     model=model,
                     image_present=present,
+                    role=roles[fam],
+                    device=st.get("device", ""),
                 )
             )
         return rows
+
+    def _compose_engines(self, stack: list[StackService]) -> list[EngineRow]:
+        roles = family_roles()
+        inventories = {}
+        gateways = Counter(target.project for target in stack if target.service == "api" and target.state == "running")
+        replicas = Counter((target.project, target.service) for target in stack if target.container_id)
+        for target in stack:
+            if target.service == "api" and target.state == "running" and gateways[target.project] == 1:
+                try:
+                    result = self.compose.gateway_status(target, inventory_only=True)
+                    inventories[target.project] = (
+                        {(row["role"], row["id"]): row for row in result["inventory"]["data"]},
+                        result["hosts"],
+                    )
+                except Exception:
+                    continue  # unknown, not unbound
+        engines = []
+        for target in stack:
+            if target.service == "vllm":
+                family, role, runtime = "voxtral", "stt", "vllm"
+                configured = target.model or DEFAULT_STT_ID
+            elif target.service == "vllm-tts":
+                family, role, runtime = "qwen3-tts", "tts", "vllm-omni"
+                configured = target.model or DEFAULT_TTS_ID
+            elif target.service in roles:
+                family, role, runtime = target.service, roles[target.service], "custom-harness"
+                configured = target.model
+            else:
+                continue
+            running = target.state == "running"
+            inventory, hosts = inventories.get(target.project, (None, {}))
+            candidate = (inventory or {}).get((role, family))
+            observed = candidate if (
+                hosts.get(family) == target.service and replicas[target.project, target.service] == 1
+            ) else None
+            binding = "unknown"
+            if observed:
+                binding = "default" if observed.get("default") else "bound"
+            elif inventory is not None and candidate is None:
+                binding = "unbound"
+            ready = (False if not running else observed.get("status") == "ready" if observed else
+                     {"healthy": True, "starting": False, "unhealthy": False}.get(target.health))
+            engines.append(EngineRow(
+                family, target.image, None, running, target.health, ready,
+                observed.get("model") if running and observed else None, role=role, runtime=runtime,
+                compose_row=target, device=target.device if target.container_id else "cuda", binding=binding,
+                configured_model=(observed.get("configured_model") if observed else None) or configured,
+            ))
+        return engines
 
     def engines_for(self, role: str) -> list[EngineRow]:
         """Engine rows filtered by catalog role (``stt`` / ``tts``)."""
@@ -269,7 +328,7 @@ class Store:
             roles = family_roles()
         except Exception:
             roles = {}
-        return [r for r in self.engines if roles.get(r.family) == role]
+        return [r for r in self.engines if (r.role or roles.get(r.family)) == role]
 
     # -- engine actions -------------------------------------------------
     def variants(self, family: str) -> list[str]:
@@ -385,8 +444,8 @@ class Store:
     # -- configuration --------------------------------------------------
     def load_selection(self) -> None:
         state = load_state(self.state_path)
-        stt = state.stt_id or DEFAULT_STT_ID
-        tts = state.tts_id or DEFAULT_TTS_ID
+        stt = state.stt_id if "stt" in state.devices else state.stt_id or DEFAULT_STT_ID
+        tts = state.tts_id if "tts" in state.devices else state.tts_id or DEFAULT_TTS_ID
         self.selection = SelectionView(
             stt_id=stt,
             tts_id=tts,
@@ -425,12 +484,12 @@ class Store:
                         "error": f"{model_id!r} is not a {slot} model"}
         sel = self.selection
         if slot == "stt":
-            self.selection = SelectionView(sel.stt_id if model_id is None else model_id,
+            self.selection = SelectionView(model_id,
                                             sel.tts_id, sel.llm_model,
                                             sel.stt_device, sel.tts_device)
         else:
             self.selection = SelectionView(sel.stt_id,
-                                            sel.tts_id if model_id is None else model_id,
+                                            model_id,
                                             sel.llm_model,
                                             sel.stt_device, sel.tts_device)
         return {"ok": True}
@@ -478,6 +537,24 @@ class Store:
             return {"ok": False, "errors": [{"code": "internal", "message": str(exc)}]}
         return {"ok": True, "actions": [
             {"kind": a.kind, "detail": a.detail} for a in actions]}
+
+    def deployment_preview(self, deployment: Deployment) -> list[str]:
+        return [f"Project: {PROJECT} (separate from existing stacks)",
+                "Build missing images; start the gateway and selected engines.",
+                *(f"{role.upper()} ({deployment.devices[family]}): {model}"
+                  for family, (role, model) in deployment.expected.items()),
+                f"Gateway: http://127.0.0.1:{deployment.port}", "Start the agent separately from Stack."]
+
+    def prepare_deployment(self) -> Deployment:
+        return prepare(self._controller_selection())
+
+    def apply_configuration(self, deployment: Deployment) -> dict:
+        try:
+            apply(self.compose, deployment, self.state_path.with_suffix(".deployment"))
+        except (ValueError, OSError, RuntimeError) as exc:
+            return {"ok": False, "error": str(exc)}
+        self.note(f"{PROJECT} ready: http://127.0.0.1:{deployment.port}")
+        return {"ok": True}
 
     def write_override(self, path: str | None = None) -> dict:
         """Write a compose override for the selection (validates first)."""

@@ -69,6 +69,26 @@ _LIBRA_VOICES = ("aliya", "bob", "jon", "maya", "nina", "omar", "sam", "sofia")
 _POCKET_VOICES = ("alba", "anna", "estelle", "giovanni", "lola", "juergen", "rafael")
 
 
+def _qwen_tts_capability(size: str) -> dict:
+    # Keep the factory stdlib-only: mirror the gateway adapter's public record.
+    model = f"Qwen/Qwen3-TTS-12Hz-{size}-CustomVoice"
+    return {
+        "id": f"qwen3-tts/qwen3-tts-{size.lower()}-customvoice",
+        "tasks": ["synthesize"],
+        "input_streaming": "complete",
+        "output_streaming": "generation-streaming",
+        "partials": "native",
+        "turn_ownership": "external",
+        "voices": list(_QWEN_TTS_VOICES),
+        "voice_ref_kinds": ["name"],
+        "concurrency": "shared-server",
+        "transports": ["http"],
+        "license": "apache-2.0",
+        "extras": [],
+        "provenance": {"model": model},
+    }
+
+
 def _catalog() -> list[ModelSpec]:
     return [
         ModelSpec(
@@ -357,7 +377,7 @@ def _catalog() -> list[ModelSpec]:
             gateway_compatible=True,
             recommended=True,
             notes="Predefined-voice TTS through vLLM-Omni. POST /v1/audio/speech with voice name.",
-            capabilities=_capability("qwen3-asr"),
+            capabilities=_qwen_tts_capability("1.7B"),
             capability_id="qwen3-tts/qwen3-tts-1.7b-customvoice",
             serving=_svc("qwen3-tts", _VLLM_IMAGE, "vllm-tts", "resident", "shared-server"),
         ),
@@ -374,7 +394,7 @@ def _catalog() -> list[ModelSpec]:
             streaming=True,
             gateway_compatible=True,
             notes="Smaller CustomVoice TTS, lower VRAM, faster synthesis.",
-            capabilities=_capability("qwen3-asr"),
+            capabilities=_qwen_tts_capability("0.6B"),
             capability_id="qwen3-tts/qwen3-tts-0.6b-customvoice",
             serving=_svc("qwen3-tts", _VLLM_IMAGE, "vllm-tts", "resident", "shared-server"),
         ),

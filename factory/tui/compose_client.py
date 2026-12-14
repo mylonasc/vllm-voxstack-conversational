@@ -3,13 +3,34 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..services.docker import uses_gpu
+from ..switch import PROBE, PROBE_HTTP
+
 STACK_SERVICES = ("vllm", "vllm-tts", "api", "admin", "agent")
 _DEFAULT_PROJECT = "voxstack-local"
 _LABEL = "com.docker.compose."
+MANAGED_LABEL = "org.voxstack.tui-owner"
+_INVENTORY = PROBE_HTTP + """
+from app.config import get_settings
+from app.engine_inventory import bindings
+inventory = get('/engines')
+hosts = {binding.id: binding.base_url.host for binding in bindings(get_settings())}
+print(json.dumps({'inventory': inventory, 'hosts': hosts}))
+"""
+_SUPERVISOR_LOGS = """
+import json, os, sys, urllib.request
+key = os.getenv('SUPERVISOR_API_KEY')
+headers = {'Authorization': 'Bearer ' + key} if key else {}
+req = urllib.request.Request('http://127.0.0.1:8001/logs?lines=' + sys.argv[1], headers=headers)
+with urllib.request.urlopen(req, timeout=5) as response:
+    print('\\n'.join(json.load(response)['lines']))
+"""
+_ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 
 
 @dataclass(frozen=True)
@@ -23,6 +44,10 @@ class StackService:
     health: str = "unknown"
     env_files: tuple[str, ...] = ()
     working_dir: str | None = None
+    image: str = ""
+    device: str = "cpu"
+    model: str | None = None
+    managed: bool = False
 
     @property
     def target(self) -> str:
@@ -30,7 +55,7 @@ class StackService:
 
 
 def _default_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
-    timeout = 600 if cmd[1] in {"compose", "stop", "restart"} else 10
+    timeout = 1800 if cmd[1] == "compose" else 120 if cmd[1] in {"stop", "restart"} else 20
     return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
 
 
@@ -41,6 +66,10 @@ class ComposeClient:
         self._base_file = str((root / "deploy" / "compose.yaml").resolve())
         self._services = (*STACK_SERVICES, *(extra_services or ()))
 
+    @property
+    def base_file(self) -> str:
+        return self._base_file
+
     def _run(self, cmd: list[str]) -> subprocess.CompletedProcess[str]:
         result = self._runner(cmd)
         if result.returncode:
@@ -49,10 +78,7 @@ class ComposeClient:
 
     def list_stack(self) -> list[StackService]:
         """Include stopped services; errors propagate so unknown isn't shown as down."""
-        ids = self._run([
-            "docker", "ps", "-aq", "--filter", f"label={_LABEL}project",
-        ]).stdout.split()
-        items = json.loads(self._run(["docker", "container", "inspect", *ids]).stdout) if ids else []
+        items = self.inspect(["--filter", f"label={_LABEL}project"])
         rows: list[StackService] = []
         for item in items:
             labels = item.get("Config", {}).get("Labels") or {}
@@ -67,6 +93,9 @@ class ComposeClient:
             if not files or files[0] != self._base_file:
                 continue
             state = item.get("State") or {}
+            config = item.get("Config") or {}
+            # Inspect contains credentials; retain only the explicitly needed setting.
+            model = next((v[6:] for v in config.get("Env") or () if v.startswith("MODEL=")), None)
             rows.append(StackService(
                 service=service, project=project, config_files=files,
                 state=state.get("Status") or "unknown",
@@ -74,6 +103,9 @@ class ComposeClient:
                 health=(state.get("Health") or {}).get("Status", "unknown"),
                 env_files=self._label_paths(labels, "environment_file", working_dir),
                 working_dir=working_dir,
+                image=config.get("Image", ""), device="cuda" if uses_gpu(item.get("HostConfig") or {}) else "cpu",
+                model=model,
+                managed=MANAGED_LABEL in labels,
             ))
         if not rows:
             if any((item.get("Config", {}).get("Labels") or {}).get(_LABEL + "project")
@@ -85,12 +117,30 @@ class ComposeClient:
         present = {(row.project, row.service) for row in rows}
         for project, source in projects.items():
             for service in STACK_SERVICES:
+                if source.managed and service in {"vllm", "vllm-tts"}:
+                    continue  # Config selects the residents in managed projects.
                 if (project, service) not in present:
                     rows.append(StackService(
                         service, project, source.config_files,
                         env_files=source.env_files, working_dir=source.working_dir,
+                        managed=source.managed,
                     ))
         return sorted(rows, key=lambda r: (r.project, self._services.index(r.service), r.container or ""))
+
+    def inspect(self, filters: list[str], *, all_containers: bool = True) -> list[dict]:
+        ids = self._run(["docker", "ps", "-aq" if all_containers else "-q", *filters]).stdout.split()
+        return json.loads(self._run(["docker", "container", "inspect", *ids]).stdout) if ids else []
+
+    def gateway_status(self, row: StackService, *, inventory_only: bool = False) -> dict:
+        if not row.container_id or row.state != "running":
+            return {}
+        # Query through the gateway container; engine ports and API keys need not be exposed.
+        return json.loads(self._run([
+            "docker", "exec", row.container_id, "python3", "-c", _INVENTORY if inventory_only else PROBE,
+        ]).stdout)
+
+    def compose_up(self, row: StackService) -> None:
+        self._run([*self._compose(row), "up", "-d", "--wait", "--wait-timeout", "900", row.service])
 
     @staticmethod
     def _label_paths(labels: dict, key: str, working_dir: str | None) -> tuple[str, ...]:
@@ -145,4 +195,12 @@ class ComposeClient:
         if not row.container_id:
             return "No container for this service"
         result = self._run(["docker", "logs", "--tail", str(tail), "--", row.container_id])
-        return result.stdout + result.stderr
+        text = result.stdout + result.stderr
+        if row.state == "running" and row.service in {"vllm", "vllm-tts"}:
+            try:
+                engine = self._run(["docker", "exec", row.container_id, "python3", "-c",
+                                    _SUPERVISOR_LOGS, str(tail)]).stdout
+                text += "\n--- vLLM model logs ---\n" + engine
+            except (OSError, RuntimeError, subprocess.SubprocessError):
+                text += "\n<supervisor model logs unavailable>"
+        return _ANSI.sub("", text)

@@ -53,7 +53,7 @@ class Qwen3TTSBackend(OpenAISpeechTTS):
             transports=("http",),
             license="apache-2.0",
             extras=(),
-            provenance={"model": "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"},
+            provenance={"model": self._model},
         )
 
     async def synthesize(

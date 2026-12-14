@@ -2,14 +2,11 @@
 
 Four tabs over the existing control planes (no new protocols):
 
-* **STT / TTS** — custom-harness families split by role
-  (``DockerServiceManager``): live running/health/ready/model plus image
-  presence, start (device + model variant), stop, restart, build,
-  logs, wait-ready.
+* **STT / TTS** — Compose engines and standalone harnesses, split by role.
 * **Stack** — Compose services from this checkout: state/health,
   start/stop/restart, project teardown, and logs.
 * **Config** — STT/TTS/LLM selection + devices, saved to the
-  desired-state file; plan preview, compose-override writer.
+  desired-state file; preview/apply a managed deployment or export an override.
 
 Long operations run in worker threads; a refresher thread rebuilds the
 snapshot every few seconds. Docker discovery failures appear in the
@@ -21,6 +18,7 @@ from __future__ import annotations
 import argparse
 import curses
 import sys
+import textwrap
 import threading
 import time
 from contextlib import suppress
@@ -31,11 +29,36 @@ from queue import Empty, SimpleQueue
 from ..services.docker import DockerServiceManager
 from .store import EngineRow, Store
 
+HELP = """GETTING STARTED
+From the VoxStack checkout, run: python3 -m factory tui
+Use an interactive terminal with curses, a running Docker daemon you can access, and Docker Compose 2.24.4+.
+CUDA models need an NVIDIA driver, NVIDIA Container Toolkit and free VRAM. CPU-capable harnesses don't need CUDA. Allow disk space and time for first-run image and weight downloads; gated models also need HF_TOKEN and accepted terms.
+
+DEPLOY A GATEWAY STACK
+Press 4 for Config. Pick a model and device for each speech slot, or choose (disabled) for one slot. For example: Kyutai STT / cpu + Qwen3-TTS 0.6B / cuda. Save stores your choices; it does not start anything.
+Preview the deployment, then select Apply deployment and confirm with y. This starts the gateway and selected engines in voxstack-tui. The gateway is at http://127.0.0.1:8100. Existing Compose project names and volumes stay intact.
+For the voice agent, set OPENAI_API_KEY in deploy/.env (restart the TUI if exporting it in the shell), choose an LLM model in Config, and deploy both speech slots. In Stack, select the voxstack-tui Voice agent and press u. Open http://127.0.0.1:8103.
+
+MONITOR AND CONTROL
+1 STT / 2 TTS: see runtime and device, container state, model readiness, and gateway binding separately. Enter shows details and the exact target. s starts, x stops, r restarts, l opens logs. These actions affect only the selected container for existing Compose rows.
+Standalone harness only: d chooses the start device, m the model, b builds, o shows the build log, w waits for readiness. A standalone start doesn't wire the harness to the gateway; use Config for that.
+3 Stack: u starts or creates the selected service, x stops, r restarts, l shows logs. D removes the selected project's containers but keeps its volumes. To apply a changed recipe, use D on voxstack-tui first.
+
+IF SOMETHING DOESN'T START
+Check logs with l. Confirm Docker access with docker info and docker compose version. Check that port 8100 is free and that CUDA has enough free VRAM; do not start a competing engine while one is loading. For the agent also check port 8103 and its LLM credentials.
+If the gateway is stopped, unreachable, or the target is ambiguous, binding may show ?. A started container isn't necessarily serving a model yet. Config can export an override for manual Compose use.
+
+KEYS
+1-4 or Tab switch tabs; arrows or j/k move; Page Up/Down scroll; R refresh; ?/h help; q quit. In this guide, q or Esc closes Help."""
+
+SERVICE_NAMES = {"vllm": "Voxtral STT", "vllm-tts": "Qwen3-TTS", "api": "Gateway",
+                 "admin": "Admin", "agent": "Voice agent"}
+
 
 # -- small reusable popup results --------------------------------------
 @dataclass
 class _PopupResult:
-    kind: str  # "pick" | "text" | "confirm" | "logs" | "message"
+    kind: str  # "pick" | "text" | "confirm" | "logs" | "review"
     title: str
     options: list[str] | None = None
     selected: int = 0
@@ -57,6 +80,7 @@ class Tui:
         self.cursor = [0, 0, 0, 0]
         self.scroll = [0, 0, 0, 0]
         self.stack_selection: tuple[str, str, str | None] | None = None
+        self.engine_selection: list[tuple | None] = [None, None]
         self.popup: _PopupResult | None = None
         self.popup_cursor = 0
         self.popup_text = ""
@@ -150,6 +174,9 @@ class Tui:
         """Return True to quit."""
         if self.popup is not None:
             return self._popup_key(key)
+        if key in (ord("?"), ord("h")):
+            self._open_logs("VoxStack Help", HELP, wrap=True)
+            return False
         if key in (ord("q"), 27):
             return True
         if key in (ord("1"), ord("2"), ord("3"), ord("4")):
@@ -194,19 +221,24 @@ class Tui:
         rows = self._rows()
         if not rows:
             return
-        cur = self.cursor[self.tab]
+        cur = self._engine_index(rows) if self.tab < 2 else self.cursor[self.tab]
         cur = max(0, min(len(rows) - 1, cur + delta))
         self.cursor[self.tab] = cur
-        if self.tab == 2:
+        if self.tab < 2:
+            self.engine_selection[self.tab] = rows[cur].key
+        elif self.tab == 2:
             row = self.store.stack[cur]
             self.stack_selection = (row.project, row.service, row.container)
 
     # -- tab actions ----------------------------------------------------
-    def _current_engine(self):  # type: ignore[no-untyped-def]
-        rows = self.store.engines_for("stt" if self.tab == 0 else "tts")
-        if not rows:
-            return None
-        return rows[max(0, min(self.cursor[self.tab], len(rows) - 1))]
+    def _engine_index(self, rows: list[EngineRow]) -> int:
+        key = self.engine_selection[self.tab]
+        fallback = min(self.cursor[self.tab], max(0, len(rows) - 1))
+        return next((i for i, row in enumerate(rows) if row.key == key), fallback)
+
+    def _current_engine(self) -> EngineRow | None:
+        rows = self._rows()
+        return rows[self._engine_index(rows)] if rows else None
 
     def _current_stack(self):  # type: ignore[no-untyped-def]
         rows = self.store.stack
@@ -216,6 +248,22 @@ class Tui:
 
     def _engines_key(self, key: int) -> None:
         row = self._current_engine()
+        if row is None:
+            return
+        if key in (ord("\n"), curses.KEY_ENTER):
+            self._open_logs(self._engine_name(row), self._engine_details(row), wrap=True)
+            return
+        if target := row.compose_row:
+            if key == ord("s"):
+                if not target.container_id:
+                    self.store.note("No container yet; choose and apply a model in Config")
+                elif not row.running:
+                    self._run_worker(f"start {target.target}", self.store.stack_op, target, "up")
+            elif key in (ord("x"), ord("r")) and target.container_id:
+                self._confirm_stack_op(target, "stop" if key == ord("x") else "restart")
+            elif key == ord("l"):
+                self._run_worker(f"logs {target.target}", self.store.stack_logs, target)
+            return
         if key == ord("d") and row is not None:
             order = ("auto", "cpu", "cuda")
             nxt = order[(order.index(row.pending_device) + 1) % len(order)] \
@@ -271,7 +319,7 @@ class Tui:
     def _set_pending_model(self, row, model_id: str) -> None:  # type: ignore[no-untyped-def]
         with self.lock:
             for current in self.store.engines:
-                if current.family == row.family:
+                if current.key == row.key:
                     current.pending_model = model_id
             self.store.note(f"{row.family} start model -> {model_id}")
 
@@ -293,14 +341,16 @@ class Tui:
             else:
                 self._open_confirm(f"Create {row.target} and dependencies?", start)
         elif key in (ord("x"), ord("r")) and row.container_id:
-            op = "stop" if key == ord("x") else "restart"
-            self._open_confirm(f"{op} {row.container}?", lambda: self._run_worker(
-                f"{op} {row.target}", self.store.stack_op, row, op))
+            self._confirm_stack_op(row, "stop" if key == ord("x") else "restart")
         elif key == ord("D"):
             self._open_confirm(f"Remove containers for project {row.project}?",
                                lambda: self._run_worker("down", self.store.stack_down, row))
         elif key == ord("l"):
             self._run_worker(f"logs {row.target}", self.store.stack_logs, row)
+
+    def _confirm_stack_op(self, row, op: str) -> None:
+        self._open_confirm(f"{op} {row.container}?", lambda: self._run_worker(
+            f"{op} {row.target}", self.store.stack_op, row, op))
 
     # -- config tab -----------------------------------------------------
     def _config_rows(self) -> list[tuple[str, str]]:
@@ -315,22 +365,18 @@ class Tui:
             ("-- save selection --", ""),
             ("-- plan preview --", ""),
             ("-- write compose override --", ""),
+            ("-- apply deployment --", ""),
         ]
 
     def _config_key(self, key: int) -> None:
         idx = self.cursor[3]
         sel = self.store.selection
         if key in (ord(" "), ord("\n"), curses.KEY_ENTER):
-            if idx == 0:
-                models = self.store.role_models("stt")
-                if models:
-                    self._open_pick("STT model", models,
-                                    lambda i: self._apply_set_slot("stt", models[i]))
-            elif idx == 1:
-                models = self.store.role_models("tts")
-                if models:
-                    self._open_pick("TTS model", models,
-                                    lambda i: self._apply_set_slot("tts", models[i]))
+            if idx in (0, 1):
+                role = ("stt", "tts")[idx]
+                models = self.store.role_models(role)
+                self._open_pick(f"{role.upper()} model", [*models, "(disabled)"],
+                                lambda i: self._apply_set_slot(role, models[i] if i < len(models) else None))
             elif idx == 2:
                 self._open_text("LLM model", sel.llm_model,
                                 lambda v: self.store.set_llm(v))
@@ -340,20 +386,23 @@ class Tui:
                 self._cycle_device("tts")
             elif idx == 6:
                 self._run_worker("save", self.store.save_selection)
-            elif idx == 7:
-                preview = self.store.plan_preview()
-                if preview.get("ok"):
-                    lines = [f"{a['kind']} {a['detail']}"
-                             for a in preview["actions"]] or ["(no actions)"]
-                else:
-                    lines = [f"{e.get('code')}: {e.get('message')}"
-                             for e in preview.get("errors", [])]
-                self._open_logs("plan preview", "\n".join(lines))
+            elif idx in (7, 9):
+                try:
+                    deployment = self.store.prepare_deployment()
+                except ValueError as exc:
+                    self._open_logs("Invalid deployment", str(exc), wrap=True)
+                    return
+                text = "\n".join(self.store.deployment_preview(deployment))
+                self._open_logs("plan preview" if idx == 7 else "Apply deployment?", text, wrap=True)
+                if idx == 9:
+                    self.popup.kind = "review"
+                    self._popup_on_yes = lambda: self._run_worker(
+                        "apply deployment", self.store.apply_configuration, deployment)
             elif idx == 8:
                 self._open_text("override path", "compose.factory.yaml",
                                 lambda v: self._write_override_and_note(v))
 
-    def _apply_set_slot(self, slot: str, model_id: str) -> None:
+    def _apply_set_slot(self, slot: str, model_id: str | None) -> None:
         with self.lock:
             result = self.store.set_slot(slot, model_id)
             if not result.get("ok"):
@@ -389,9 +438,13 @@ class Tui:
         self.popup = _PopupResult(kind="confirm", title=title)
         self._popup_on_yes = on_yes
 
-    def _open_logs(self, title: str, text: str) -> None:
+    def _open_logs(self, title: str, text: str, *, wrap: bool = False) -> None:
+        width = min(self.stdscr.getmaxyx()[1] - 7, 113)
+        lines = str(text or "(empty)").splitlines()
+        if wrap and width > 0:
+            lines = [part for line in lines for part in textwrap.wrap(line, width) or [""]]
         self.popup = _PopupResult(kind="logs", title=title,
-                                  lines=str(text or "(empty)").splitlines())
+                                  lines=lines)
 
     def _popup_key(self, key: int) -> bool:
         popup = self.popup
@@ -429,7 +482,7 @@ class Tui:
                     callback()
             elif key in (ord("n"), ord("N")):
                 self.popup = None
-        elif popup.kind == "logs":
+        elif popup.kind in ("logs", "review"):
             lines = popup.lines or []
             if key in (curses.KEY_UP, ord("k")):
                 popup.scroll = max(0, popup.scroll - 1)
@@ -439,8 +492,11 @@ class Tui:
                 popup.scroll = max(0, popup.scroll - 20)
             elif key == curses.KEY_NPAGE:
                 popup.scroll = min(max(0, len(lines) - 1), popup.scroll + 20)
-            elif key in (ord("q"),):
+            elif key == ord("q") or (popup.kind == "review" and key in (ord("n"), ord("N"))):
                 self.popup = None
+            elif popup.kind == "review" and key in (ord("y"), ord("Y")):
+                self.popup = None
+                self._popup_on_yes()
         return False
 
     # -- drawing --------------------------------------------------------
@@ -488,7 +544,8 @@ class Tui:
         self.stdscr.addstr(1, 0, " ".join(parts)[: max(0, width - 1)], curses.A_BOLD)
 
     def _table(self, top: int, height: int, width: int,
-               headers: list[str], rows: list[list[tuple[str, str]]]) -> None:
+               headers: list[str], rows: list[list[tuple[str, str]]], *,
+               shrink_first: tuple[int, ...] = ()) -> None:
         """Draw rows of (text, color) cells; honors cursor + scroll."""
         col_widths = [len(h) for h in headers]
         for cells in rows:
@@ -496,12 +553,14 @@ class Tui:
                 if i < len(col_widths):
                     col_widths[i] = max(col_widths[i], min(len(text), 48))
         budget = width - 1 - 3 * (len(headers) - 1)
+        for index in shrink_first:
+            col_widths[index] = max(len(headers[index]), col_widths[index] - max(0, sum(col_widths) - budget))
         while sum(col_widths) > budget:
             index = max(range(len(col_widths) - 1), key=col_widths.__getitem__)
             if col_widths[index] <= 6:
                 index = col_widths.index(max(col_widths))
             col_widths[index] -= 1
-        header_line = " | ".join(h.ljust(col_widths[i])
+        header_line = " | ".join(h[:col_widths[i]].ljust(col_widths[i])
                                  for i, h in enumerate(headers))[: max(0, width - 1)]
         self.stdscr.addstr(top, 0, header_line, curses.A_UNDERLINE)
         per_page = max(1, height - top - 4)
@@ -526,35 +585,47 @@ class Tui:
                                            attr | self._color(color))
 
     @staticmethod
-    def _dot(running: bool) -> tuple[str, str]:
-        return ("● UP", "green") if running else ("○ down", "red")
+    def _engine_name(row: EngineRow) -> str:
+        return SERVICE_NAMES.get(row.compose_row.service, row.family) if row.compose_row else row.family
+
+    @staticmethod
+    def _engine_details(row: EngineRow) -> str:
+        target = row.compose_row
+        state = target.state if target else "running" if row.running else "down"
+        return "\n".join([
+            f"Target: {target.target} / {target.container or '(not created)'}" if target else
+            f"Target: standalone voxstack-{row.family} (port {row.port or '-'})",
+            f"Runtime: {row.runtime} | Device: {row.device or 'unknown'}",
+            f"Container: {state} ({row.health})",
+            f"Model ready: {row.ready if row.ready is not None else 'unknown'}",
+            f"Gateway binding: {row.binding}",
+            f"Observed model: {row.model or 'unknown'}",
+            f"Configured model: {row.configured_model or 'unknown'}",
+            f"Image: {row.image or 'unknown'} (present: {row.image_present})",
+            *([] if target else [f"Next start: {row.pending_device} / {row.pending_model or 'default model'}"]),
+        ])
 
     def _draw_engines(self, height: int, width: int, rows: list[EngineRow]) -> None:
         table = []
+        self.cursor[self.tab] = self._engine_index(rows)
+        if rows:
+            self.engine_selection[self.tab] = rows[self.cursor[self.tab]].key
         for row in rows:
-            dot, color = self._dot(row.running)
-            if row.running:
-                if row.ready is True:
-                    state = ("● ready", "green")
-                elif row.ready is False:
-                    state = ("● not-ready", "yellow")
-                else:
-                    state = (f"{dot} {row.health}", "yellow")
-            else:
-                state = (dot, color)
-            model = (row.model if row.running else row.pending_model) or row.image
-            img = ("ok", "green") if row.image_present else \
-                ("--", "red") if row.image_present is False else ("?", "")
+            target = row.compose_row
+            model = row.model or row.configured_model or row.pending_model or "-"
+            device = row.device or ("?" if row.running else row.pending_device)
             table.append([
-                (row.family, "cyan"),
-                (model[:40], ""),
-                (str(row.port or "-"), ""),
-                (row.pending_device, ""),
-                img,
-                state,
+                (self._engine_name(row), "cyan"),
+                (target.project if target else "standalone", ""),
+                (f"{row.runtime}/{device}", ""),
+                ("up", "green") if row.running else ("down", "red"),
+                ("yes", "green") if row.ready is True else ("no", "yellow") if row.ready is False else ("?", ""),
+                ("?" if row.binding == "unknown" else row.binding, ""),
+                (model.split("/", 1)[-1], ""),
             ])
         self._table(2, height, width,
-                    ["ENGINE", "MODEL", "PORT", "DEV", "IMG", "STATE"], table)
+                    ["ENGINE", "PROJECT", "RUNTIME/DEV", "CTR", "RDY", "BIND", "MODEL"], table,
+                    shrink_first=(6, 1))
 
     def _draw_stack(self, height: int, width: int) -> None:
         rows = []
@@ -572,7 +643,7 @@ class Tui:
             else:
                 st = (f"○ {state}", "yellow")
             rows.append([
-                (row.service, "cyan"),
+                (SERVICE_NAMES.get(row.service, row.service), "cyan"),
                 (row.container or "-", ""),
                 (row.project, ""),
                 st,
@@ -589,7 +660,7 @@ class Tui:
     def _draw_status(self, height: int, width: int) -> None:
         # Called with the store lock held by run(); plain read is safe.
         message = self.store.last_message
-        if self.tab == 2 and self.store.stack_error:
+        if self.tab in (0, 1, 2) and self.store.stack_error:
             message = self.store.stack_error
         elif not self.store.refreshed_at:
             message = "Discovering Docker services…"
@@ -600,18 +671,18 @@ class Tui:
 
     def _draw_footer(self, height: int, width: int) -> None:
         if self.tab in (0, 1):
-            hints = "↑↓ move · s start · x stop · r restart · d device · m model · b build · o build-log · l logs · w wait-ready · R refresh · q quit"
+            hints = "↑↓ move · Enter details · s start · x stop · r restart · l logs · q quit"
         elif self.tab == 2:
             hints = "↑↓ move · u up · x stop · r restart · D down · l logs · R refresh · tab switch · q quit"
         else:
             hints = "↑↓ move · space/enter edit · R refresh · tab switch · q quit"
         with suppress(curses.error):
-            self.stdscr.addstr(height - 1, 0, hints[: max(0, width - 1)], curses.A_DIM)
+            self.stdscr.addstr(height - 1, 0, ("? Help · " + hints)[: max(0, width - 1)], curses.A_DIM)
 
     def _draw_popup(self, height: int, width: int) -> None:
         popup = self.popup
         assert popup is not None
-        if popup.kind == "logs":
+        if popup.kind in ("logs", "review"):
             lines = popup.lines or []
             box_h = min(height - 4, max(8, len(lines) + 2))
             box_w = min(width - 4, 120)
@@ -643,7 +714,7 @@ class Tui:
         elif popup.kind == "confirm":
             with suppress(curses.error):
                 win.addstr(2, 1, "y=yes  n=no  esc=cancel"[: inner_w - 1])
-        elif popup.kind == "logs":
+        elif popup.kind in ("logs", "review"):
             lines = popup.lines or []
             per = inner_h - 1
             popup.scroll = max(0, min(popup.scroll, max(0, len(lines) - per)))
@@ -652,7 +723,8 @@ class Tui:
                     win.addstr(1 + i, 1, line[: inner_w - 1])
             with suppress(curses.error):
                 win.addstr(box_h - 1, 2,
-                           f" {popup.scroll + 1}-{popup.scroll + per}/{len(lines)} q/esc=close ",
+                           (" y=apply  n/esc=cancel " if popup.kind == "review" else
+                            f" {popup.scroll + 1}-{min(popup.scroll + per, len(lines))}/{len(lines)} q/esc=close "),
                            curses.A_DIM)
         win.noutrefresh()
 

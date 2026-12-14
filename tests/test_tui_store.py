@@ -107,6 +107,46 @@ def test_engine_row_unhealthy_when_models_probe_fails(tmp_path):
     assert row.ready is False and row.model is None
 
 
+def test_compose_inventory_scopes_binding_to_exact_project_and_service(tmp_path):
+    from dataclasses import replace
+
+    from factory.active import DEFAULT_TTS_ID
+
+    gateway = StackService("api", "mixed", (), "running", "gateway", "api-id")
+    kyutai = StackService("kyutai-stt", "mixed", (), "running", "kyutai", "stt-id")
+    qwen = StackService("vllm-tts", "mixed", (), "running", "qwen", "tts-id", device="cuda")
+    legacy = replace(qwen, project="legacy", state="exited", container_id="legacy-id", health="healthy")
+    compose = FakeCompose([gateway, kyutai, qwen, legacy])
+    inventory = {"inventory": {"data": [
+        {"id": "qwen3-tts", "role": "tts", "model": DEFAULT_TTS_ID, "status": "ready", "default": True},
+        {"id": "kyutai-stt", "role": "stt", "model": "kyutai/stt-1b-en_fr-trfs", "status": "ready"},
+    ]}, "hosts": {"kyutai-stt": "kyutai-stt", "qwen3-tts": "vllm-tts"}}
+
+    def status(target, *, inventory_only):
+        assert target is gateway and inventory_only
+        return inventory
+
+    compose.gateway_status = status
+    store = Store(compose=compose, state_path=tmp_path / "desired.json", docker_runner=_inspect_runner())
+    store.refresh()
+    by_id = {row.compose_row.container_id: row for role in ("stt", "tts")
+             for row in store.engines_for(role) if row.compose_row}
+    assert by_id["tts-id"].ready and by_id["tts-id"].binding == "default"
+    assert by_id["tts-id"].runtime == "vllm-omni" and by_id["tts-id"].device == "cuda"
+    assert by_id["stt-id"].ready and by_id["stt-id"].binding == "bound"
+    assert not by_id["legacy-id"].ready and by_id["legacy-id"].binding == "unknown"
+    assert store.stack_op(kyutai, "stop")["ok"]
+    assert compose.calls == [("stop", kyutai)]
+
+    compose.rows.insert(1, replace(qwen, container="qwen-replica", container_id="replica-id"))
+    store.refresh()
+    rows = [row for row in store.engines_for("tts") if row.compose_row and row.compose_row.project == "mixed"]
+    assert len(rows) == 2 and all(row.binding == "unknown" and row.ready is None for row in rows)
+    compose.rows.pop(1)
+    inventory["hosts"]["qwen3-tts"] = "external.invalid"
+    assert next(row for row in store._compose_engines(compose.rows) if row.compose_row == qwen).model is None
+
+
 def test_start_stop_delegate_and_note(tmp_path):
     manager = FakeManager()
     store = Store(manager=manager, compose=FakeCompose(),
@@ -145,6 +185,9 @@ def test_selection_save_load_roundtrip_and_validation(tmp_path):
     assert reloaded.selection.llm_model == "gpt-4o-mini"
     preview = reloaded.plan_preview()
     assert preview["ok"] is True and isinstance(preview["actions"], list)
+    assert reloaded.set_slot("tts", None)["ok"]
+    assert reloaded.save_selection()["ok"]
+    assert Store(state_path=path).selection.tts_id is None
 
 
 def test_plan_preview_reports_errors(tmp_path):
