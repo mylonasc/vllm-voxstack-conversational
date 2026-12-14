@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 OWNER = "org.voxstack.switch-owner"
 PROJECT = "com.docker.compose.project"
 SERVICE = "com.docker.compose.service"
-PROBE = """import json, os, urllib.error, urllib.request
+PROBE_HTTP = """import json, os, urllib.error, urllib.request
 key = os.getenv('SERVICE_API_KEY')
 headers = {'Authorization': 'Bearer ' + key} if key else {}
 def get(path):
@@ -34,8 +34,8 @@ def get(path):
             return json.load(response)
     except urllib.error.HTTPError as exc:
         return json.load(exc)
-print(json.dumps({'ready': get('/ready'), 'inventory': get('/engines')}))
 """
+PROBE = PROBE_HTTP + "print(json.dumps({'ready': get('/ready'), 'inventory': get('/engines')}))\n"
 
 
 def cpu_manifest(selection: Selection) -> tuple[dict, dict[str, tuple[str, str]]]:

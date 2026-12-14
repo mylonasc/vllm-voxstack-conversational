@@ -194,13 +194,14 @@ def test_status_running_true_via_inspect_and_health() -> None:
         seen.append(url)
         return 200, b'{"status":"ok"}'
 
-    runner = FakeRunner(lambda argv: _ok("true\n"))
+    runner = FakeRunner(lambda argv: _ok('true runc [{"Driver":"nvidia"}]\n'))
     mgr = DockerServiceManager(runner=runner, http_get=_http)
     desc = describe_family("faster-whisper")
     assert desc is not None
 
     info = mgr.status("faster-whisper")
     assert info["running"] is True
+    assert info["device"] == "cuda"
     assert info["family"] == "faster-whisper"
     assert info["port"] == desc.host_port
     assert info["health"] == "ok"

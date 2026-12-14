@@ -28,6 +28,50 @@ PYTHONPATH=. python -m factory active             # merged live selection
 the ordered actions (`stop_service → supervisor_load → start_service →
 wait_ready`) without touching anything.
 
+## Interactive console
+
+```bash
+python3 -m factory tui
+```
+
+Run from the checkout in an interactive terminal with curses, Docker daemon
+access, and Compose 2.24.4 or newer. CUDA models also need the NVIDIA driver,
+Container Toolkit, and enough free VRAM. The first run may build images and
+download weights. Press **`?`** or **`h`** in any tab for setup help and keys.
+
+1. Open **Config** (`4`). Pick a model and device for each speech slot; one
+   slot can be disabled. For a mixed example, choose `kyutai/stt-1b-en_fr-trfs`
+   on `cpu` and `Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice` on `cuda`.
+2. Preview, then choose **Apply deployment** and confirm. The console starts
+   the selected engines and gateway in `voxstack-tui` and checks the gateway's
+   live model IDs. The gateway listens at `http://127.0.0.1:8100`; engine ports
+   stay internal. Free the gateway port before applying. **Save selection** only
+   writes preferences, and **Write compose override** exports the selection for
+   the manual Compose workflow.
+3. To use the voice agent, set `OPENAI_API_KEY` in `deploy/.env` or export it
+   before launching the console. Deploy both speech slots, then open **Stack**
+   (`3`), select `voxstack-tui` → **Voice agent**, and press `u`. Open
+   `http://127.0.0.1:8103`.
+
+The **STT** (`1`) and **TTS** (`2`) tabs show Compose engines (including
+Voxtral and Qwen3-TTS) alongside standalone harnesses. Container running,
+model readiness, and gateway binding are separate columns. Press **Enter** for
+the exact target, model and runtime details. `s` starts, `x` stops, `r`
+restarts, and `l` shows container logs (plus model logs for a running vLLM
+supervisor). Operating on an existing Compose
+engine targets only that container, not its dependencies. A standalone
+harness start does not bind it to the gateway. Standalone-only keys are
+`d` (device), `m` (model variant), `b` (build), `o` (build log), and `w`
+(wait-ready).
+
+**Stack** shows infrastructure and engines for Compose projects using this
+checkout's base file, including stopped containers. The project column retains
+the Docker project name; `voxstral-services` is not renamed or migrated. `u`
+may start dependencies when creating a missing service. To change an existing
+`voxstack-tui` recipe, use **Stack → `D`** on that project first. This removes
+its containers but keeps its volumes. If deployment or startup fails, check
+logs with `l` and verify Docker access, port availability, and GPU headroom.
+
 ## Run a custom engine
 
 Build the repo Dockerfile (never the upstream base image directly — entrypoints

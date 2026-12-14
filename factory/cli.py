@@ -140,6 +140,13 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="print YAML to stdout instead of writing a file",
     )
+    p_tui = sub.add_parser(
+        "tui", help="interactive service console (needs a terminal)"
+    )
+    p_tui.add_argument("--state-path", default=None,
+                       help="desired-state JSON path")
+    p_tui.add_argument("--refresh", type=float, default=5.0,
+                       help="snapshot refresh seconds")
     return parser
 
 
@@ -350,6 +357,18 @@ def _cmd_up(args: argparse.Namespace) -> int:
         return 2
 
 
+def _cmd_tui(args: argparse.Namespace) -> int:
+    """Launch the interactive console (lazy import: no curses at CLI load)."""
+    from factory.tui.app import main as tui_main
+
+    argv = []
+    if getattr(args, "state_path", None):
+        argv += ["--state-path", str(args.state_path)]
+    if getattr(args, "refresh", None) is not None:
+        argv += ["--refresh", str(args.refresh)]
+    return int(tui_main(argv))
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the factory CLI; never raises (errors return 2)."""
     try:
@@ -376,6 +395,8 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_ports(args)
         if args.command == "up":
             return _cmd_up(args)
+        if args.command == "tui":
+            return _cmd_tui(args)
         print(f"error: unknown command {args.command!r}", file=sys.stderr)  # pragma: no cover - defensive; argparse restricts choices
         return 2  # pragma: no cover - defensive; argparse restricts choices
     except Exception as exc:

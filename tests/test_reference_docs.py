@@ -27,6 +27,7 @@ def test_cli_docs_cover_every_subcommand() -> None:
         "active",
         "ports",
         "up",
+        "tui",
     }, f"unexpected top-level commands: {sorted(top)}"
     for command in top:
         assert f"## factory {command}" in text, f"cli.md: ## factory {command} missing"

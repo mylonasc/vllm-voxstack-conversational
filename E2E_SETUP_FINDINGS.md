@@ -1,5 +1,23 @@
 # VoxStack E2E findings
 
+## TUI mixed gateway deployment (PR #77)
+
+- Applied the TUI's Compose recipe in `voxstack-tui-acceptance` with Kyutai
+  `kyutai/stt-1b-en_fr-trfs` on CPU and `Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice`
+  on CUDA (RTX 4090). Used a freshly built gateway image, prebuilt engine
+  images, warm weights, and loopback port 18100. The first offline attempt
+  copied the Qwen snapshot without two shared blob targets; copying the
+  referenced blobs into the test cache fixed startup.
+- `/engines` reported both exact model IDs ready. The TUI showed Kyutai as
+  `custom-harness/cpu` and Qwen as `vllm-omni/cuda`, both with default
+  bindings. A WAV upload returned “Good evening. Your table for two is ready.”
+  Qwen returned a non-silent 24 kHz WAV of 67,200 frames using `ryan`.
+- Stopped only Kyutai via the TUI store's exact-container action. Inventory
+  reported STT unavailable; the same Qwen container remained ready and
+  returned another non-silent 24 kHz WAV (65,280 frames).
+- Removed the acceptance project's containers, network, and volumes. The
+  stopped `voxstral-services` project and its volumes were left intact.
+
 ## Factory launch resolution (#60)
 
 - Rebuilt `engines/qwen3-asr/Dockerfile` and started one standalone CPU

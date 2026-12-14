@@ -42,6 +42,13 @@ def _container_name(family: str) -> str:
     return f"{_NAME_PREFIX}{family}"
 
 
+def uses_gpu(host_config: dict) -> bool:
+    return host_config.get("Runtime") == "nvidia" or any(
+        req.get("Driver") == "nvidia" or any("gpu" in caps for caps in req.get("Capabilities") or ())
+        for req in host_config.get("DeviceRequests") or ()
+    )
+
+
 def _default_runner(cmd: Sequence[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(list(cmd), check=True, capture_output=True, text=True)
 
@@ -143,7 +150,10 @@ class DockerServiceManager:
             "health_url": desc.health_url,
             "ready_url": desc.ready_url,
         }
-        if not self._inspect_running(name):
+        running, device = self._inspect_state(name)
+        if device:
+            info["device"] = device
+        if not running:
             return info
         info["running"] = True
         if not desc.health_url:
@@ -337,17 +347,19 @@ class DockerServiceManager:
             return False
 
     # -- internals ----------------------------------------------------
-    def _inspect_running(self, name: str) -> bool:
+    def _inspect_state(self, name: str) -> tuple[bool, str]:
         try:
-            result = self._runner(
-                ["docker", "inspect", "-f", "{{.State.Running}}", name]
-            )
+            result = self._runner(["docker", "inspect", "-f", (
+                '{{.State.Running}} {{.HostConfig.Runtime}} {{json .HostConfig.DeviceRequests}}'
+            ), name])
+            state, *fields = result.stdout.strip().split(maxsplit=2)
+            device = ""
+            if len(fields) == 2:
+                host = {"Runtime": fields[0], "DeviceRequests": json.loads(fields[1])}
+                device = "cuda" if uses_gpu(host) else "cpu"
+            return state == "true", device
         except Exception:
-            return False
-        try:
-            return str(getattr(result, "stdout", "") or "").strip().lower() == "true"
-        except Exception:
-            return False
+            return False, ""
 
 
 __all__ = ["DockerServiceManager"]
